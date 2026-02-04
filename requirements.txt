@@ -1,0 +1,44 @@
+# ------------------------
+# Core API
+# ------------------------
+fastapi==0.128.0
+uvicorn==0.40.0
+python-multipart
+
+# ------------------------
+# Storage
+# ------------------------
+minio==7.2.20
+
+# ------------------------
+# Text extraction
+# ------------------------
+pdfplumber==0.11.4
+pillow
+paddleocr==2.7.3
+
+# ------------------------
+# Vector DB + Metadata DB
+# ------------------------
+qdrant-client==1.7.3
+psycopg2-binary
+sqlalchemy
+
+# ------------------------
+# Embeddings (CPU only)
+# ------------------------
+torch==2.2.2
+sentence-transformers==2.6.1
+numpy<2
+
+# ------------------------
+# LangChain
+# ------------------------
+langchain==0.2.17
+langchain-community==0.2.17
+langchain-huggingface==0.0.3
+
+# ------------------------
+# Utilities
+# ------------------------
+requests
