@@ -1,35 +1,39 @@
-from sentence_transformers import SentenceTransformer
-from config import EMBEDDING_MODEL
+from typing import List, Dict
+import nltk
 
-model = SentenceTransformer(EMBEDDING_MODEL)
-tokenizer = model.tokenizer
 
-def chunk_text(pages, chunk_size_tokens=300, overlap_tokens=200):
+def split_document(text: str, max_words: int = 200) -> List[str]:
+    """
+    Split a page/text into smaller chunks for embedding.
+    Uses simple word-based chunking.
+    """
+    if not text or not text.strip():
+        return []
+
+    words = text.split()
     chunks = []
 
+    for i in range(0, len(words), max_words):
+        chunk_words = words[i:i + max_words]
+        chunks.append(" ".join(chunk_words))
+
+    return chunks
+
+
+def chunk_text(pages: List[Dict], max_words: int = 200) -> List[Dict]:
+    """
+    Convert raw page dicts into chunk dicts with text and metadata.
+    Each chunk gets a chunk_id and page reference.
+    """
+    chunks = []
     for page in pages:
-        text = page["text"]
-        page_no = page["page"]
-
-        if not text.strip():
-            continue
-
-        tokens = tokenizer.encode(text, add_special_tokens=False)
-        start = 0
-        chunk_id = 0
-
-        while start < len(tokens):
-            end = start + chunk_size_tokens
-            chunk_tokens = tokens[start:end]
-            chunk_text = tokenizer.decode(chunk_tokens)
-
+        text = page.get("text", "")
+        page_num = page.get("page", 1)
+        for idx, chunk in enumerate(split_document(text, max_words)):
             chunks.append({
-                "text": chunk_text,
-                "page": page_no,
-                "chunk_id": chunk_id
+                "text": chunk,
+                "page": page_num,
+                "chunk_id": f"{page_num}-{idx+1}",
+                "start_line": 1,  # placeholder, can be refined
             })
-
-            chunk_id += 1
-            start = max(end - overlap_tokens, end)
-
     return chunks

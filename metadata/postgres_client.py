@@ -1,34 +1,255 @@
-from sqlalchemy import create_engine, text
-from config import POSTGRES_URL
+# metadata/postgres_client.py
+import os
+import json
+from typing import Any, Dict, List, Optional
 
-engine = create_engine(POSTGRES_URL)
+import psycopg2
+from psycopg2.extras import RealDictCursor
 
-def save_chunk_metadata(chunk: dict, vector_id: int):
-    with engine.begin() as conn:
-        conn.execute(
-            text("""
-                INSERT INTO document_metadata
-                (document_name, bucket, object_key, page_number, chunk_id, confidence_score, content)
-                VALUES (:document, :bucket, :object_key, :page, :chunk_id, :confidence, :content)
-            """),
-            {
-                "document": chunk["metadata"]["document"],
-                "bucket": chunk["metadata"]["bucket"],
-                "object_key": chunk["metadata"]["document"],
-                "page": chunk["metadata"]["page"],
-                "chunk_id": vector_id,
-                "confidence": 1.0,
-                "content": chunk["text"]
-            }
-        )
+from api.logger import get_logger
 
-def get_chunk_by_chunk_id(chunk_id: int):
-    with engine.connect() as conn:
-        return conn.execute(
-            text("""
-                SELECT document_name, page_number, content
-                FROM document_metadata
-                WHERE chunk_id = :chunk_id
-            """),
-            {"chunk_id": chunk_id}
-        ).fetchone()
+logger = get_logger("metadata.postgres")
+
+def _conn():
+    """
+    Reads DB config from env.
+
+    Preferred:
+      POSTGRES_URL=postgresql://raguser:ragpassword@postgres:5432/ragdb
+
+    Fallback:
+      POSTGRES_HOST / POSTGRES_PORT / POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD
+    """
+    dsn = os.getenv("POSTGRES_URL")
+    if dsn:
+        return psycopg2.connect(dsn)
+
+    host = os.getenv("POSTGRES_HOST", "postgres")
+    port = int(os.getenv("POSTGRES_PORT", "5432"))
+    db   = os.getenv("POSTGRES_DB", "ragdb")
+    user = os.getenv("POSTGRES_USER", "raguser")
+    pwd  = os.getenv("POSTGRES_PASSWORD", "ragpassword")
+
+    return psycopg2.connect(
+        host=host,
+        port=port,
+        dbname=db,
+        user=user,
+        password=pwd,
+    )
+
+
+
+# ─────────────────────────────────────────────
+# Chunk metadata table
+# ─────────────────────────────────────────────
+
+def init_metadata_table():
+    ddl = """
+    CREATE TABLE IF NOT EXISTS chunk_metadata (
+        content_hash TEXT PRIMARY KEY,
+        document_name TEXT,
+        bucket TEXT,
+        object_key TEXT,
+        page_number INT,
+        chunk_length_chars INT,
+        domain TEXT,
+        section_title TEXT,
+        vector_version TEXT,
+        chunk_text TEXT
+    );
+    """
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl)
+    logger.info("chunk_metadata ensured")
+
+
+def chunk_exists(content_hash: str) -> bool:
+    q = "SELECT 1 FROM chunk_metadata WHERE content_hash=%s LIMIT 1;"
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q, (content_hash,))
+            return cur.fetchone() is not None
+
+
+def upsert_chunk_metadata(rows: List[Dict[str, Any]]) -> None:
+    if not rows:
+        return
+
+    q = """
+    INSERT INTO chunk_metadata (
+        content_hash, document_name, bucket, object_key, page_number,
+        chunk_length_chars, domain, section_title, vector_version, chunk_text
+    ) VALUES (
+        %(content_hash)s, %(document_name)s, %(bucket)s, %(object_key)s, %(page_number)s,
+        %(chunk_length_chars)s, %(domain)s, %(section_title)s, %(vector_version)s, %(chunk_text)s
+    )
+    ON CONFLICT (content_hash) DO UPDATE SET
+        document_name = EXCLUDED.document_name,
+        bucket = EXCLUDED.bucket,
+        object_key = EXCLUDED.object_key,
+        page_number = EXCLUDED.page_number,
+        chunk_length_chars = EXCLUDED.chunk_length_chars,
+        domain = EXCLUDED.domain,
+        section_title = EXCLUDED.section_title,
+        vector_version = EXCLUDED.vector_version,
+        chunk_text = EXCLUDED.chunk_text;
+    """
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.executemany(q, rows)
+
+    logger.info("chunk_metadata upserted", extra={"rows": len(rows)})
+
+
+def fetch_metadata_by_hashes(content_hashes: List[str]) -> List[Dict[str, Any]]:
+    if not content_hashes:
+        return []
+    q = """
+    SELECT
+        content_hash, document_name, bucket, object_key, page_number,
+        chunk_length_chars, domain, section_title, vector_version, chunk_text
+    FROM chunk_metadata
+    WHERE content_hash = ANY(%s);
+    """
+    with _conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(q, (content_hashes,))
+            return cur.fetchall() or []
+
+
+def get_chunk_by_vector_id(content_hash: str) -> Optional[Dict[str, Any]]:
+    q = """
+    SELECT
+        content_hash, document_name, bucket, object_key, page_number,
+        chunk_length_chars, domain, section_title, vector_version, chunk_text
+    FROM chunk_metadata
+    WHERE content_hash=%s
+    LIMIT 1;
+    """
+    with _conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(q, (content_hash,))
+            return cur.fetchone()
+
+
+def delete_document(document_name: str) -> List[str]:
+    """
+    Deletes metadata rows for a doc and returns content_hash list
+    so caller can delete vectors.
+    """
+    q_select = "SELECT content_hash FROM chunk_metadata WHERE document_name=%s;"
+    q_delete = "DELETE FROM chunk_metadata WHERE document_name=%s;"
+    hashes: List[str] = []
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q_select, (document_name,))
+            rows = cur.fetchall() or []
+            hashes = [r[0] for r in rows]
+            cur.execute(q_delete, (document_name,))
+
+    logger.info("Deleted document metadata", extra={"document_name": document_name, "chunks": len(hashes)})
+    return hashes
+
+
+# ─────────────────────────────────────────────
+# MinIO ingestion event tables (idempotency + DLQ)
+# ─────────────────────────────────────────────
+
+def init_event_tables():
+    ddl_events = """
+    CREATE TABLE IF NOT EXISTS ingestion_events (
+        event_id TEXT PRIMARY KEY,
+        bucket TEXT,
+        object_key TEXT,
+        etag TEXT,
+        status TEXT,
+        error TEXT,
+        payload_json TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    """
+
+    ddl_dlq = """
+    CREATE TABLE IF NOT EXISTS ingestion_dead_letter (
+        id SERIAL PRIMARY KEY,
+        event_id TEXT,
+        bucket TEXT,
+        object_key TEXT,
+        etag TEXT,
+        error TEXT,
+        payload_json TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    """
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl_events)
+            cur.execute(ddl_dlq)
+
+    logger.info("event tables ensured")
+
+
+def event_already_done(event_id: str) -> bool:
+    q = "SELECT status FROM ingestion_events WHERE event_id=%s LIMIT 1;"
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q, (event_id,))
+            row = cur.fetchone()
+            if not row:
+                return False
+            status = (row[0] or "").lower()
+            return status == "done"
+
+
+def mark_event_processing(event_id: str, bucket: str, object_key: str, etag: str) -> None:
+    q = """
+    INSERT INTO ingestion_events (event_id, bucket, object_key, etag, status, updated_at)
+    VALUES (%s, %s, %s, %s, 'processing', NOW())
+    ON CONFLICT (event_id) DO UPDATE SET
+        bucket=EXCLUDED.bucket,
+        object_key=EXCLUDED.object_key,
+        etag=EXCLUDED.etag,
+        status='processing',
+        error=NULL,
+        updated_at=NOW();
+    """
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q, (event_id, bucket, object_key, etag))
+
+
+def mark_event_done(event_id: str) -> None:
+    q = "UPDATE ingestion_events SET status='done', error=NULL, updated_at=NOW() WHERE event_id=%s;"
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q, (event_id,))
+
+
+def mark_event_failed(event_id: str, error: str) -> None:
+    q = "UPDATE ingestion_events SET status='failed', error=%s, updated_at=NOW() WHERE event_id=%s;"
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q, (error, event_id))
+
+
+def write_dead_letter(event_id: str, bucket: str, object_key: str, etag: str, error: str, payload: Dict[str, Any]) -> None:
+    q1 = """
+    UPDATE ingestion_events
+    SET status='dead_lettered', error=%s, payload_json=%s, updated_at=NOW()
+    WHERE event_id=%s;
+    """
+    q2 = """
+    INSERT INTO ingestion_dead_letter (event_id, bucket, object_key, etag, error, payload_json)
+    VALUES (%s, %s, %s, %s, %s, %s);
+    """
+    payload_json = json.dumps(payload, ensure_ascii=False)
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q1, (error, payload_json, event_id))
+            cur.execute(q2, (event_id, bucket, object_key, etag, error, payload_json))

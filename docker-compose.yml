@@ -1,31 +1,6 @@
-version: "3.9"
-
 services:
-  minio:
-    image: minio/minio:RELEASE.2024-01-16T16-07-38Z
-    container_name: minio
-    command: server /data --console-address ":9001"
-    ports:
-      - "9000:9000"   # API
-      - "9001:9001"   # Console UI
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: miniopass
-    volumes:
-      - minio_data:/data
-    restart: always
-
-  qdrant:
-    image: qdrant/qdrant:v1.7.4
-    container_name: qdrant
-    ports:
-      - "6333:6333"
-    volumes:
-      - qdrant_data:/qdrant/storage
-    restart: always
-
   postgres:
-    image: postgres:15
+    image: postgres:16-alpine
     container_name: postgres
     environment:
       POSTGRES_USER: raguser
@@ -35,9 +10,108 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raguser -d ragdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    image: qdrant/qdrant:v1.7.4
+    container_name: qdrant
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: miniopass
+      MINIO_NOTIFY_WEBHOOK_ENABLE_ingest: "on"
+      MINIO_NOTIFY_WEBHOOK_ENDPOINT_ingest: "http://fastapi:8000/ingest/minio-event"
+      MINIO_NOTIFY_WEBHOOK_AUTH_TOKEN_ingest: "minio-secret"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      set -e;
+
+      echo 'Setting MinIO alias...';
+      mc alias set local http://minio:9000 minioadmin miniopass;
+
+      echo 'Ensuring bucket exists...';
+      mc mb --ignore-existing local/equipments-manuals;
+
+      echo 'Resetting bucket notifications...';
+      mc event remove --force local/equipments-manuals || true;
+
+      echo 'Adding webhook notifications...';
+      mc event add local/equipments-manuals arn:minio:sqs::ingest:webhook \
+        --event s3:ObjectCreated:Put \
+        --event s3:ObjectCreated:CompleteMultipartUpload \
+        --event s3:ObjectRemoved:*;
+
+      echo 'Final bucket notifications:';
+      mc event list local/equipments-manuals;
+
+      echo 'MinIO bootstrap completed ';
+      "
+  fastapi:
+      build: .
+      container_name: fastapi
+      env_file:
+        - .env
+      environment:
+        - HF_HOME=/tmp/hf
+        - TRANSFORMERS_CACHE=/tmp/hf/transformers
+        - SENTENCE_TRANSFORMERS_HOME=/tmp/hf/sentence_transformers
+        - TORCH_HOME=/tmp/hf/torch
+      volumes:   
+        - hf_cache:/app/.cache
+      depends_on:
+        postgres:
+          condition: service_healthy
+        minio:
+          condition: service_healthy
+        qdrant:
+          condition: service_started
+      ports:
+        - "8000:8000"
+      restart: unless-stopped
+      
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@local.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "5050:80"
+    depends_on:
+      postgres:
+        condition: service_started
 
 volumes:
-  minio_data:
-  qdrant_data:
   postgres_data:
+  qdrant_data:
+  minio_data:
+  hf_cache:

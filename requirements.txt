@@ -4,18 +4,32 @@
 fastapi==0.128.0
 uvicorn==0.40.0
 python-multipart
+python-dotenv
+requests
 
 # ------------------------
 # Storage
 # ------------------------
-minio==7.2.20
+minio==7.2.7
+
 
 # ------------------------
 # Text extraction
 # ------------------------
+pymupdf
 pdfplumber==0.11.4
+unstructured[all-docs]==0.15.0
+pdfminer.six==20231228
+pypdf==3.17.4
+python-docx
+openpyxl
 pillow
 paddleocr==2.7.3
+
+# ------------------------
+# Chunking
+# ------------------------
+spacy==3.7.2
 
 # ------------------------
 # Vector DB + Metadata DB
@@ -28,8 +42,17 @@ sqlalchemy
 # Embeddings (CPU only)
 # ------------------------
 torch==2.2.2
-sentence-transformers==2.6.1
+sentence-transformers==3.0.1
 numpy<2
+
+# HuggingFace stack (pin to avoid meta-tensor / accelerate issues)
+transformers==4.41.2
+tokenizers==0.19.1
+huggingface_hub==0.23.2
+safetensors==0.4.3
+accelerate==0.30.1
+
+
 
 # ------------------------
 # LangChain
@@ -37,8 +60,3 @@ numpy<2
 langchain==0.2.17
 langchain-community==0.2.17
 langchain-huggingface==0.0.3
-
-# ------------------------
-# Utilities
-# ------------------------
-requests
