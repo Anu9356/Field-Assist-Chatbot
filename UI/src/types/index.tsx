@@ -1,0 +1,62 @@
+// --- Domain Entities ---
+
+export interface Citation {
+  id: string;
+  doc_name: string;
+  page_number: number;
+  preview_text: string;
+}
+
+export interface Conflict {
+  id: string;
+  description: string;
+  source_a: string;
+  source_b: string;
+  severity: 'warning' | 'critical';
+}
+
+export interface Message {
+  id: string;
+  role: 'user' | 'ai';
+  content: string;
+  timestamp: string; // APIs usually return strings (ISO format)
+  citations?: Citation[];
+  conflicts?: Conflict[];
+  confidence_score?: number;
+  suggestions?: string[];
+  feedback?: 'positive' | 'negative' | null;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  created_at: string; // ISO String
+}
+
+export interface Document {
+  id: string;
+  name: string;
+  type: string;
+  size: string;
+  uploaded_at: string;
+  status: 'Ready' | 'Indexing' | 'Error';
+  tags?: string[];
+  description?: string;
+}
+
+// --- API Request/Response Shapes ---
+
+export interface ChatRequest {
+  session_id: string;
+  message: string;
+}
+
+export interface ChatResponse {
+  message: Message;
+}
+
+export interface FeedbackRequest {
+  message_id: string;
+  rating: 'positive' | 'negative';
+  reason?: string;
+}
