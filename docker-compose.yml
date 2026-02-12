@@ -1,7 +1,8 @@
+name: field-assist-v1
+
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: postgres
     environment:
       POSTGRES_USER: raguser
       POSTGRES_PASSWORD: ragpassword
@@ -15,10 +16,12 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
 
   qdrant:
     image: qdrant/qdrant:v1.7.4
-    container_name: qdrant
+    environment:
+    - RUST_LOG=info
     ports:
       - "6333:6333"
     volumes:
@@ -27,7 +30,6 @@ services:
 
   minio:
     image: minio/minio:latest
-    container_name: minio
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minioadmin
@@ -39,68 +41,58 @@ services:
       - "9000:9000"
       - "9001:9001"
     volumes:
-      - minio_data:/data
+      - ./minio_data:/data
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 30s
       timeout: 20s
       retries: 3
+    restart: unless-stopped
+
 
   minio-init:
     image: minio/mc:latest
     depends_on:
       minio:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
       set -e;
-
-      echo 'Setting MinIO alias...';
       mc alias set local http://minio:9000 minioadmin miniopass;
-
-      echo 'Ensuring bucket exists...';
       mc mb --ignore-existing local/equipments-manuals;
-
-      echo 'Resetting bucket notifications...';
       mc event remove --force local/equipments-manuals || true;
-
-      echo 'Adding webhook notifications...';
-      mc event add local/equipments-manuals arn:minio:sqs::ingest:webhook \
-        --event s3:ObjectCreated:Put \
-        --event s3:ObjectCreated:CompleteMultipartUpload \
+      mc event add local/equipments-manuals arn:minio:sqs::ingest:webhook
+        --event s3:ObjectCreated:Put
+        --event s3:ObjectCreated:CompleteMultipartUpload
         --event s3:ObjectRemoved:*;
-
-      echo 'Final bucket notifications:';
       mc event list local/equipments-manuals;
+      echo "MinIO bootstrap completed";
 
-      echo 'MinIO bootstrap completed ';
-      "
+
   fastapi:
-      build: .
-      container_name: fastapi
-      env_file:
-        - .env
-      environment:
-        - HF_HOME=/tmp/hf
-        - TRANSFORMERS_CACHE=/tmp/hf/transformers
-        - SENTENCE_TRANSFORMERS_HOME=/tmp/hf/sentence_transformers
-        - TORCH_HOME=/tmp/hf/torch
-      volumes:   
-        - hf_cache:/app/.cache
-      depends_on:
-        postgres:
-          condition: service_healthy
-        minio:
-          condition: service_healthy
-        qdrant:
-          condition: service_started
-      ports:
-        - "8000:8000"
-      restart: unless-stopped
-      
+    build: .
+    env_file:
+      - .env
+    environment:
+      - HF_HOME=/tmp/hf
+      - TRANSFORMERS_CACHE=/tmp/hf/transformers
+      - SENTENCE_TRANSFORMERS_HOME=/tmp/hf/sentence_transformers
+      - TORCH_HOME=/tmp/hf/torch
+    volumes:
+      - hf_cache:/app/.cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
   pgadmin:
     image: dpage/pgadmin4:latest
-    container_name: pgadmin
     environment:
       PGADMIN_DEFAULT_EMAIL: admin@local.com
       PGADMIN_DEFAULT_PASSWORD: admin
@@ -108,10 +100,16 @@ services:
       - "5050:80"
     depends_on:
       postgres:
-        condition: service_started
+        condition: service_healthy
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
+    restart: unless-stopped
 
 volumes:
   postgres_data:
   qdrant_data:
   minio_data:
   hf_cache:
+  pgadmin_data:
+

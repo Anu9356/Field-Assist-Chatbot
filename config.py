@@ -13,12 +13,12 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "minio:9000")
 MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY")
 MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY")
-MINIO_BUCKET = os.getenv("MINIO_BUCKET", "equipment-manuals")
+MINIO_BUCKET = os.getenv("MINIO_BUCKET", "equipments-manuals")
 MINIO_SECURE = os.getenv("MINIO_SECURE", "false").lower() in ("true", "1", "yes", "on")
 
 # Qdrant
-QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
-QDRANT_COLLECTION = os.getenv("QDRANT_COLLECTION", "fieldassist_docs")
+QDRANT_URL = os.getenv("QDRANT_URL", "http://qdrant:6333")
+QDRANT_COLLECTION = os.getenv("QDRANT_COLLECTION", "equipment_docs")
 
 # Embeddings
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
@@ -37,7 +37,8 @@ DEFAULT_DOMAIN = os.getenv("DEFAULT_DOMAIN", "equipment_manual")
 USE_LLM_SECTION_FALLBACK = os.getenv("USE_LLM_SECTION_FALLBACK", "false").lower() in ("true", "1", "yes", "on")
 
 # Postgres
-POSTGRES_URL = os.getenv("POSTGRES_URL", "postgresql://postgres:postgres@localhost:5432/fieldassist")
+POSTGRES_URL = os.getenv("POSTGRES_URL", "postgresql://raguser:ragpassword@postgres:5432/ragdb")
+
 
 # Reranker
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")

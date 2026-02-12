@@ -10,25 +10,17 @@ from api.logger import get_logger
 
 logger = get_logger("metadata.postgres")
 
+
 def _conn():
-    """
-    Reads DB config from env.
-
-    Preferred:
-      POSTGRES_URL=postgresql://raguser:ragpassword@postgres:5432/ragdb
-
-    Fallback:
-      POSTGRES_HOST / POSTGRES_PORT / POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD
-    """
     dsn = os.getenv("POSTGRES_URL")
     if dsn:
         return psycopg2.connect(dsn)
 
     host = os.getenv("POSTGRES_HOST", "postgres")
     port = int(os.getenv("POSTGRES_PORT", "5432"))
-    db   = os.getenv("POSTGRES_DB", "ragdb")
+    db = os.getenv("POSTGRES_DB", "ragdb")
     user = os.getenv("POSTGRES_USER", "raguser")
-    pwd  = os.getenv("POSTGRES_PASSWORD", "ragpassword")
+    pwd = os.getenv("POSTGRES_PASSWORD", "ragpassword")
 
     return psycopg2.connect(
         host=host,
@@ -39,18 +31,15 @@ def _conn():
     )
 
 
-
-# ─────────────────────────────────────────────
-# Chunk metadata table
-# ─────────────────────────────────────────────
-
 def init_metadata_table():
-    ddl = """
+    ddl_create = """
     CREATE TABLE IF NOT EXISTS chunk_metadata (
         content_hash TEXT PRIMARY KEY,
+        document_id TEXT,
         document_name TEXT,
         bucket TEXT,
         object_key TEXT,
+        total_pages INT,
         page_number INT,
         chunk_length_chars INT,
         domain TEXT,
@@ -59,10 +48,33 @@ def init_metadata_table():
         chunk_text TEXT
     );
     """
+
+    ddl_alter = """
+    ALTER TABLE chunk_metadata
+      ADD COLUMN IF NOT EXISTS document_id TEXT;
+
+    ALTER TABLE chunk_metadata
+      ADD COLUMN IF NOT EXISTS total_pages INT;
+    """
+
+    ddl_indexes = """
+    CREATE INDEX IF NOT EXISTS idx_chunk_metadata_document_id
+      ON chunk_metadata(document_id);
+
+    CREATE INDEX IF NOT EXISTS idx_chunk_metadata_document_name
+      ON chunk_metadata(document_name);
+
+    CREATE INDEX IF NOT EXISTS idx_chunk_metadata_object_key
+      ON chunk_metadata(object_key);
+    """
+
     with _conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(ddl)
-    logger.info("chunk_metadata ensured")
+            cur.execute(ddl_create)
+            cur.execute(ddl_alter)
+            cur.execute(ddl_indexes)
+
+    logger.info("chunk_metadata ensured (schema + indexes)")
 
 
 def chunk_exists(content_hash: str) -> bool:
@@ -77,18 +89,24 @@ def upsert_chunk_metadata(rows: List[Dict[str, Any]]) -> None:
     if not rows:
         return
 
+    for r in rows:
+        r.setdefault("document_id", None)
+        r.setdefault("total_pages", None)
+
     q = """
     INSERT INTO chunk_metadata (
-        content_hash, document_name, bucket, object_key, page_number,
-        chunk_length_chars, domain, section_title, vector_version, chunk_text
+        content_hash, document_id, document_name, bucket, object_key, total_pages,
+        page_number, chunk_length_chars, domain, section_title, vector_version, chunk_text
     ) VALUES (
-        %(content_hash)s, %(document_name)s, %(bucket)s, %(object_key)s, %(page_number)s,
-        %(chunk_length_chars)s, %(domain)s, %(section_title)s, %(vector_version)s, %(chunk_text)s
+        %(content_hash)s, %(document_id)s, %(document_name)s, %(bucket)s, %(object_key)s, %(total_pages)s,
+        %(page_number)s, %(chunk_length_chars)s, %(domain)s, %(section_title)s, %(vector_version)s, %(chunk_text)s
     )
     ON CONFLICT (content_hash) DO UPDATE SET
+        document_id = EXCLUDED.document_id,
         document_name = EXCLUDED.document_name,
         bucket = EXCLUDED.bucket,
         object_key = EXCLUDED.object_key,
+        total_pages = EXCLUDED.total_pages,
         page_number = EXCLUDED.page_number,
         chunk_length_chars = EXCLUDED.chunk_length_chars,
         domain = EXCLUDED.domain,
@@ -108,8 +126,8 @@ def fetch_metadata_by_hashes(content_hashes: List[str]) -> List[Dict[str, Any]]:
         return []
     q = """
     SELECT
-        content_hash, document_name, bucket, object_key, page_number,
-        chunk_length_chars, domain, section_title, vector_version, chunk_text
+        content_hash, document_id, document_name, bucket, object_key, total_pages,
+        page_number, chunk_length_chars, domain, section_title, vector_version, chunk_text
     FROM chunk_metadata
     WHERE content_hash = ANY(%s);
     """
@@ -122,8 +140,8 @@ def fetch_metadata_by_hashes(content_hashes: List[str]) -> List[Dict[str, Any]]:
 def get_chunk_by_vector_id(content_hash: str) -> Optional[Dict[str, Any]]:
     q = """
     SELECT
-        content_hash, document_name, bucket, object_key, page_number,
-        chunk_length_chars, domain, section_title, vector_version, chunk_text
+        content_hash, document_id, document_name, bucket, object_key, total_pages,
+        page_number, chunk_length_chars, domain, section_title, vector_version, chunk_text
     FROM chunk_metadata
     WHERE content_hash=%s
     LIMIT 1;
@@ -135,10 +153,6 @@ def get_chunk_by_vector_id(content_hash: str) -> Optional[Dict[str, Any]]:
 
 
 def delete_document(document_name: str) -> List[str]:
-    """
-    Deletes metadata rows for a doc and returns content_hash list
-    so caller can delete vectors.
-    """
     q_select = "SELECT content_hash FROM chunk_metadata WHERE document_name=%s;"
     q_delete = "DELETE FROM chunk_metadata WHERE document_name=%s;"
     hashes: List[str] = []
@@ -153,10 +167,6 @@ def delete_document(document_name: str) -> List[str]:
     logger.info("Deleted document metadata", extra={"document_name": document_name, "chunks": len(hashes)})
     return hashes
 
-
-# ─────────────────────────────────────────────
-# MinIO ingestion event tables (idempotency + DLQ)
-# ─────────────────────────────────────────────
 
 def init_event_tables():
     ddl_events = """
@@ -237,7 +247,14 @@ def mark_event_failed(event_id: str, error: str) -> None:
             cur.execute(q, (error, event_id))
 
 
-def write_dead_letter(event_id: str, bucket: str, object_key: str, etag: str, error: str, payload: Dict[str, Any]) -> None:
+def write_dead_letter(
+    event_id: str,
+    bucket: str,
+    object_key: str,
+    etag: str,
+    error: str,
+    payload: Dict[str, Any]
+) -> None:
     q1 = """
     UPDATE ingestion_events
     SET status='dead_lettered', error=%s, payload_json=%s, updated_at=NOW()

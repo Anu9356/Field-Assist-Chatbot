@@ -3,7 +3,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Optional, List
-from datetime import timedelta  # ADD THIS IMPORT
+from datetime import timedelta
 
 from minio import Minio
 from minio.error import S3Error
@@ -23,7 +23,7 @@ def _get_client() -> Minio:
         endpoint=endpoint,
         access_key=access_key,
         secret_key=secret_key,
-        secure=secure
+        secure=secure,
     )
 
 
@@ -47,7 +47,10 @@ def download_object(bucket: str, object_key: str, dest_dir: Optional[str] = None
     filename = Path(object_key).name
     local_path = str(Path(dest_dir) / filename)
 
-    logger.info("Downloading object from MinIO", extra={"bucket": bucket, "object_key": object_key, "local_path": local_path})
+    logger.info(
+        "Downloading object from MinIO",
+        extra={"bucket": bucket, "object_key": object_key, "local_path": local_path},
+    )
 
     try:
         client.fget_object(bucket, object_key, local_path)
@@ -72,7 +75,7 @@ def upload_file(bucket: str, object_key: str, local_path: str, content_type: str
             bucket_name=bucket,
             object_name=object_key,
             file_path=local_path,
-            content_type=content_type
+            content_type=content_type,
         )
     except S3Error:
         logger.error("MinIO upload failed", exc_info=True, extra={"bucket": bucket, "object_key": object_key})
@@ -81,7 +84,6 @@ def upload_file(bucket: str, object_key: str, local_path: str, content_type: str
 
 def delete_object(bucket: str, object_key: str) -> None:
     client = _get_client()
-
     logger.info("Deleting object from MinIO", extra={"bucket": bucket, "object_key": object_key})
     try:
         client.remove_object(bucket, object_key)
@@ -91,33 +93,14 @@ def delete_object(bucket: str, object_key: str) -> None:
 
 
 def presigned_get_url(bucket: str, object_key: str, expiry_seconds: int = 3600) -> str:
-    """
-    Generate presigned GET URL for an object.
-    
-    Args:
-        bucket: MinIO bucket name
-        object_key: Object key/path
-        expiry_seconds: URL expiry time in seconds (default 1 hour)
-    
-    Returns:
-        Presigned URL string
-    """
     client = _get_client()
-    
-    # FIX: Convert seconds to timedelta object
-    expires = timedelta(seconds=expiry_seconds)
-    
+    expires = timedelta(seconds=int(expiry_seconds))
     return client.presigned_get_object(bucket, object_key, expires=expires)
 
 
 def list_objects(bucket: str, prefix: Optional[str] = None) -> List[str]:
-    """
-    Returns object keys in a bucket (optionally filtered by prefix).
-    Used by /admin/reindex.
-    """
     client = _get_client()
     keys: List[str] = []
-
     try:
         for obj in client.list_objects(bucket, prefix=prefix, recursive=True):
             keys.append(obj.object_name)

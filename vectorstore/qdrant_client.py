@@ -1,91 +1,169 @@
 # vectorstore/qdrant_client.py
 import uuid
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, VectorParams, PointStruct, PointIdsList
+from qdrant_client.models import (
+    Distance, VectorParams, PointStruct, PointIdsList,
+    Filter, FieldCondition, MatchValue
+)
+
 from config import QDRANT_URL, QDRANT_COLLECTION, VECTOR_DIM
 
 client = QdrantClient(url=QDRANT_URL)
 
-# Deterministic UUID namespace for stable IDs across runs
 _QDRANT_NAMESPACE = uuid.UUID("12345678-1234-5678-1234-567812345678")
 
 
 def _id_from_content_hash(content_hash: str) -> str:
-    """
-    Qdrant point IDs must be int or UUID.
-    We convert content_hash -> deterministic UUID string.
-    """
     return str(uuid.uuid5(_QDRANT_NAMESPACE, content_hash))
 
 
 def ensure_collection():
     collections = client.get_collections().collections
     existing = {c.name for c in collections}
-
     if QDRANT_COLLECTION in existing:
         return
 
     client.create_collection(
         collection_name=QDRANT_COLLECTION,
-        vectors_config=VectorParams(
-            size=VECTOR_DIM,
-            distance=Distance.COSINE
-        )
+        vectors_config=VectorParams(size=VECTOR_DIM, distance=Distance.COSINE),
     )
 
 
 def store_vectors(chunks: List[Dict[str, Any]]):
-    """
-    chunks = [
-        {
-            "text": str,
-            "embedding": list[float],
-            "metadata": dict,
-            "content_hash": str
-        }
-    ]
-    """
     if not chunks:
         return
 
     ensure_collection()
-
     points: List[PointStruct] = []
 
     for chunk in chunks:
         content_hash = chunk["content_hash"]
-
         payload = {
             "text": chunk["text"],
-            "content_hash": content_hash,  # ✅ keep true key here
+            "content_hash": content_hash,
             **chunk["metadata"],
         }
-
         points.append(
             PointStruct(
-                id=_id_from_content_hash(content_hash),  # ✅ UUID, Qdrant-compatible
+                id=_id_from_content_hash(content_hash),
                 vector=chunk["embedding"],
-                payload=payload
+                payload=payload,
             )
         )
 
-    client.upsert(
-        collection_name=QDRANT_COLLECTION,
-        points=points,
-        wait=True
-    )
+    client.upsert(collection_name=QDRANT_COLLECTION, points=points, wait=True)
 
 
 def delete_vectors(content_hashes: List[str]):
     if not content_hashes:
         return
-
     ids = [_id_from_content_hash(h) for h in content_hashes]
-
     client.delete(
         collection_name=QDRANT_COLLECTION,
         points_selector=PointIdsList(points=ids),
-        wait=True
+        wait=True,
     )
+
+
+# -------------------------
+# New: per-document helpers
+# -------------------------
+
+def count_vectors_by_document_id(document_id: str) -> int:
+    flt = Filter(
+        must=[FieldCondition(key="document_id", match=MatchValue(value=document_id))]
+    )
+    res = client.count(collection_name=QDRANT_COLLECTION, count_filter=flt, exact=True)
+    return int(res.count or 0)
+
+
+def sample_point_for_document(document_id: str, with_vectors: bool = False) -> Optional[Dict[str, Any]]:
+    flt = Filter(
+        must=[FieldCondition(key="document_id", match=MatchValue(value=document_id))]
+    )
+    points, _ = client.scroll(
+        collection_name=QDRANT_COLLECTION,
+        scroll_filter=flt,
+        limit=1,
+        with_payload=True,
+        with_vectors=with_vectors,
+    )
+    if not points:
+        return None
+
+    p = points[0]
+    out = {
+        "id": str(p.id),
+        "payload": p.payload or {},
+    }
+    if with_vectors:
+        # "vector" may be dict (named vectors) or list
+        vec = p.vector
+        if isinstance(vec, dict):
+            # pick first named vector
+            first = next(iter(vec.values())) if vec else None
+            out["vector_dim"] = len(first) if first else 0
+            out["vector_head"] = first[:8] if first else []
+        else:
+            out["vector_dim"] = len(vec) if vec else 0
+            out["vector_head"] = vec[:8] if vec else []
+    return out
+
+
+def list_documents_summary(limit_docs: int = 200) -> List[Dict[str, Any]]:
+    """
+    Best-effort doc list: scroll payloads and dedupe by document_id.
+    """
+    ensure_collection()
+
+    seen: Dict[str, Dict[str, Any]] = {}
+    next_offset = None
+
+    while True:
+        points, next_offset = client.scroll(
+            collection_name=QDRANT_COLLECTION,
+            limit=256,
+            offset=next_offset,
+            with_payload=True,
+            with_vectors=False,
+        )
+
+        if not points:
+            break
+
+        for p in points:
+            payload = p.payload or {}
+            doc_id = payload.get("document_id")
+            if not doc_id:
+                continue
+            if doc_id in seen:
+                continue
+
+            seen[doc_id] = {
+                "document_id": doc_id,
+                "document_name": payload.get("document"),
+                "document_file_name": payload.get("document_file_name"),
+                "bucket": payload.get("bucket"),
+                "object_key": payload.get("object_key"),
+                "total_pages": payload.get("total_pages"),
+            }
+
+            if len(seen) >= limit_docs:
+                break
+
+        if len(seen) >= limit_docs or next_offset is None:
+            break
+
+    # add vector counts (one count call per document_id)
+    summaries: List[Dict[str, Any]] = []
+    for doc_id, info in seen.items():
+        count = count_vectors_by_document_id(doc_id)
+        info["vector_count"] = count
+        info["vector_dim"] = VECTOR_DIM
+        summaries.append(info)
+
+    # sort by name for readability
+    summaries.sort(key=lambda x: (x.get("document_name") or ""))
+    return summaries
