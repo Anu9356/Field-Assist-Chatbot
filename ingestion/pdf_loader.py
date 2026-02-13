@@ -1,13 +1,84 @@
 # ingestion/pdf_loader.py
+import os
+import subprocess
+import tempfile
 import time
+import re
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
 import pdfplumber
 
 from api.logger import get_logger
+from ingestion.image_loader import load_image
 
 logger = get_logger("ingestion.pdf_loader")
+
+_BAD_CHARS_RE = re.compile(r"[A-Za-z0-9]")
+
+
+def _text_looks_bad(text: str) -> bool:
+    """
+    Detect PDFs with junk / invisible / broken text layers.
+    """
+    t = (text or "").strip()
+    if not t:
+        return True
+
+    if len(t) < 120:
+        return True
+
+    alnum = len(_BAD_CHARS_RE.findall(t))
+    ratio = alnum / max(1, len(t))
+    if ratio < 0.20:
+        return True
+
+    unique_ratio = len(set(t)) / max(1, len(t))
+    if unique_ratio < 0.05:
+        return True
+
+    return False
+
+
+def _render_pdf_page_to_png(pdf_path: str, page_number: int, dpi: int = 200) -> Optional[str]:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        prefix = os.path.join(tmpdir, "page")
+
+        cmd = [
+            "pdftoppm",
+            "-png",
+            "-r", str(dpi),
+            "-f", str(page_number),
+            "-l", str(page_number),
+            pdf_path,
+            prefix,
+        ]
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if p.returncode != 0:
+            return None
+
+        pngs = [os.path.join(tmpdir, f) for f in os.listdir(tmpdir) if f.endswith(".png")]
+        if not pngs:
+            return None
+
+        out = Path(tempfile.gettempdir()) / f"fa_page_{os.getpid()}_{page_number}.png"
+        os.replace(pngs[0], out)
+        return str(out)
+
+
+def _ocr_pdf_page(pdf_path: str, page_number: int, dpi: int = 200) -> str:
+    png_path = _render_pdf_page_to_png(pdf_path, page_number, dpi)
+    if not png_path:
+        return ""
+
+    try:
+        pages = load_image(png_path)
+        return (pages[0].get("text") or "").strip() if pages else ""
+    finally:
+        try:
+            os.remove(png_path)
+        except Exception:
+            pass
 
 
 def load_pdf(
@@ -16,140 +87,51 @@ def load_pdf(
     table_settings: Optional[Dict] = None,
     max_pages: Optional[int] = None,
     password: Optional[str] = None,
+    ocr_fallback: bool = True,
+    ocr_min_text_chars: int = 120,
+    ocr_dpi: int = 200,
+    ocr_only_if_images: bool = False,
+    ocr_if_table_extraction_fails: bool = False,
+    ocr_if_no_tables_found: bool = False,
 ) -> List[Dict[str, Any]]:
-    """
-    Load text (and optionally tables) from a PDF file using pdfplumber.
 
-    Args:
-        path:               Path to the PDF file
-        extract_tables:     Whether to attempt table extraction (adds to text if found)
-        table_settings:     Custom pdfplumber table detection settings (advanced)
-        max_pages:          Limit number of pages processed (useful for very large PDFs)
-        password:           PDF password if encrypted
-
-    Returns:
-        List of page dictionaries: [{"page": int, "text": str, ...}]
-
-    Raises:
-        FileNotFoundError, ValueError, RuntimeError
-    """
     file_path = Path(path).resolve()
-
-    if not file_path.is_file():
-        logger.error("PDF file not found", extra={"path": str(file_path)})
-        raise FileNotFoundError(f"PDF file not found: {path}")
-
-    if not file_path.suffix.lower() == ".pdf":
-        logger.warning("File extension is not .pdf", extra={"path": str(file_path)})
-
-    log_extra = {
-        "pdf_path": str(file_path),
-        "file_size_mb": round(file_path.stat().st_size / (1024 * 1024), 2)
-    }
-
-    logger.info("Starting PDF loading", extra=log_extra)
-
-    start_time = time.perf_counter()
     pages: List[Dict[str, Any]] = []
 
-    try:
-        with pdfplumber.open(str(file_path), password=password) as pdf:
-            total_pages = len(pdf.pages)
-            process_up_to = min(max_pages, total_pages) if max_pages else total_pages
+    with pdfplumber.open(str(file_path), password=password) as pdf:
+        total_pages = len(pdf.pages)
+        process_up_to = min(max_pages, total_pages) if max_pages else total_pages
 
-            log_extra["total_pages"] = total_pages
-            log_extra["processing_pages"] = process_up_to
+        for i, page in enumerate(pdf.pages[:process_up_to]):
+            page_num = i + 1
+            has_images = bool(getattr(page, "images", None))
 
-            if total_pages == 0:
-                logger.warning("PDF has no pages", extra=log_extra)
-                return [{"page": 1, "text": "", "warning": "empty PDF"}]
+            text = (page.extract_text() or "").strip()
 
-            logger.debug(f"PDF opened | pages: {total_pages}", extra=log_extra)
+            # OCR ONLY if no extractable text (scanned PDF case)
+            should_ocr = bool(ocr_fallback) and (not text)
 
-            for i, page in enumerate(pdf.pages[:process_up_to]):
-                page_num = i + 1
-                page_text_parts = []
+            if should_ocr:
+                try:
+                    ocr_text = _ocr_pdf_page(str(file_path), page_number=page_num, dpi=ocr_dpi)
+                    ocr_text = (ocr_text or "").strip()
 
-                # 1. Extract regular text
-                text = page.extract_text()
-                if text:
-                    page_text_parts.append(text.strip())
-
-                # 2. Optional: extract tables and convert to markdown-like text
-                if extract_tables:
-                    try:
-                        tables = page.extract_tables(table_settings=table_settings)
-                        for table_idx, table in enumerate(tables or []):
-                            if table:
-                                # Simple markdown table representation
-                                md_table = "\n".join(
-                                    " | ".join(str(cell or "") for cell in row)
-                                    for row in table
-                                )
-                                page_text_parts.append(
-                                    f"[TABLE {table_idx + 1}]\n{md_table}\n[/TABLE]"
-                                )
-                    except Exception as table_err:
-                        logger.warning(
-                            "Table extraction failed on page %d",
-                            page_num,
-                            exc_info=True,
-                            extra={**log_extra, "page": page_num}
-                        )
-
-                combined_text = "\n\n".join(filter(None, page_text_parts)).strip()
-
-                pages.append({
-                    "page": page_num,
-                    "text": combined_text,
-                    "char_count": len(combined_text),
-                    "has_content": bool(combined_text),
-                    # Optional: add more metadata if useful
-                    # "image_count": len(page.images),
-                    # "table_count": len(tables) if 'tables' in locals() else 0,
-                })
-
-                if page_num % 50 == 0:
-                    logger.debug(
-                        "Processed page %d / %d",
+                    # use OCR text if it produced anything
+                    if ocr_text:
+                        text = ocr_text
+                except Exception:
+                    logger.warning(
+                        "OCR failed on page %d; continuing without OCR",
                         page_num,
-                        process_up_to,
-                        extra=log_extra
+                        exc_info=True
                     )
 
-        duration = time.perf_counter() - start_time
-
-        empty_pages = sum(1 for p in pages if not p["has_content"])
-        logger.info(
-            "PDF loading completed | pages loaded: %d | empty pages: %d | time: %.2fs",
-            len(pages),
-            empty_pages,
-            duration,
-            extra={
-                **log_extra,
-                "duration_seconds": round(duration, 2),
-                "empty_pages_ratio": round(empty_pages / len(pages), 2) if pages else 0
-            }
-        )
-
-        if not pages:
-            logger.warning("No pages with content extracted", extra=log_extra)
-            return [{"page": 1, "text": "", "warning": "no readable content"}]
-
+            pages.append({
+                "page": page_num,
+                "text": text,
+                "char_count": len(text),
+                "has_content": bool(text),
+                "source_type": "pdf_ocr" if should_ocr else "pdf_text",
+                "has_images": has_images,
+            })
         return pages
-
-    except pdfplumber.exceptions.PasswordError:
-        logger.error("PDF is password protected", extra=log_extra)
-        raise ValueError("PDF is encrypted / password protected") from None
-
-    except pdfplumber.exceptions.PDFSyntaxError as syn_err:
-        logger.error("Invalid or corrupted PDF syntax", exc_info=True, extra=log_extra)
-        raise RuntimeError("PDF file appears corrupted or malformed") from syn_err
-
-    except Exception as e:
-        logger.error(
-            "PDF loading failed",
-            exc_info=True,
-            extra={**log_extra, "duration_seconds": round(time.perf_counter() - start_time, 2)}
-        )
-        raise RuntimeError(f"Failed to process PDF: {str(e)}") from e

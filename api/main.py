@@ -9,13 +9,11 @@ from typing import Optional
 from fastapi import FastAPI, Request, HTTPException, BackgroundTasks, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from ingestion.minio_client import ensure_bucket
-from config import MINIO_BUCKET
 
 from api.logger import get_logger
 from config import MINIO_BUCKET
 
-from ingestion.minio_client import download_object, delete_object, list_objects
+from ingestion.minio_client import ensure_bucket, download_object, delete_object, list_objects
 from ingestion.ingestion_pipeline import ingest
 
 from metadata.postgres_client import (
@@ -27,13 +25,23 @@ from metadata.postgres_client import (
     mark_event_failed,
     write_dead_letter,
     delete_document,
+    delete_by_object_key,   # make sure this exists in postgres_client.py
 )
 
-from vectorstore.qdrant_client import delete_vectors, ensure_collection
+from vectorstore.qdrant_client import (
+    ensure_collection,
+    delete_vectors,                 # uuid5-by-content-hash delete
+    delete_vectors_by_object_key,   # filter-based delete for legacy cleanup
+)
+
 from rag.rag_chain import rag_answer
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("startup")
+startup_logger = logging.getLogger("startup")
+admin_logger = get_logger("api.admin")
+logger = get_logger("api.main")
+
+HIGHLIGHT_PREFIX = os.getenv("HIGHLIGHT_PREFIX", "highlights/")
 
 app = FastAPI(title="Field Assist RAG API", version="1.0.0")
 
@@ -53,17 +61,17 @@ class QueryRequest(BaseModel):
 def ensure_nltk():
     try:
         nltk.data.find("tokenizers/punkt")
-        logger.info("NLTK punkt tokenizer found")
+        startup_logger.info("NLTK punkt tokenizer found")
         return
     except LookupError:
         pass
 
     try:
         nltk.data.find("tokenizers/punkt_tab")
-        logger.info("NLTK punkt_tab tokenizer found")
+        startup_logger.info("NLTK punkt_tab tokenizer found")
         return
     except LookupError as e:
-        logger.error("NLTK punkt tokenizer not found")
+        startup_logger.error("NLTK punkt tokenizer not found")
         raise RuntimeError(
             "NLTK resource punkt (or punkt_tab) is missing. Install at Docker build time."
         ) from e
@@ -71,15 +79,14 @@ def ensure_nltk():
 
 @app.on_event("startup")
 def startup():
-    logger.info("Starting application initialization")
+    startup_logger.info("Starting application initialization")
     ensure_nltk()
     init_metadata_table()
     init_event_tables()
     ensure_collection()
     ensure_bucket(MINIO_BUCKET)
-    logger.info("MinIO bucket ensured", extra={"bucket": MINIO_BUCKET})
-
-    logger.info("Startup initialization completed")
+    startup_logger.info("MinIO bucket ensured", extra={"bucket": MINIO_BUCKET})
+    startup_logger.info("Startup initialization completed")
 
 
 @app.get("/health")
@@ -102,55 +109,88 @@ def _auth_ok(request: Request) -> bool:
 
 @app.post("/ingest/minio-event")
 async def minio_event(request: Request, background: BackgroundTasks):
+    """
+    MinIO webhook entrypoint. We push actual processing to a background task.
+    """
     if not _auth_ok(request):
         raise HTTPException(status_code=401, detail="Unauthorized MinIO webhook")
 
     payload = await request.json()
-    logger.info("Received MinIO event")
+    startup_logger.info("Received MinIO event")
     background.add_task(process_minio_event, payload)
     return {"status": "received"}
 
 
 def process_minio_event(payload):
+    """
+    Handles create/delete events from MinIO.
+    Never ingest derived artifacts under highlights/.
+    Implements replace behavior for same object_key uploads.
+    """
     if isinstance(payload, dict):
         records = payload.get("Records") or []
     elif isinstance(payload, list):
         records = payload
     else:
-        logger.warning("MinIO event payload is neither dict nor list")
+        startup_logger.warning("MinIO event payload is neither dict nor list")
         return
 
     if not records:
-        logger.warning("MinIO event has no Records, skipping ingestion")
+        startup_logger.warning("MinIO event has no Records, skipping ingestion")
         return
 
     for r in records:
         event_name = r.get("eventName") or r.get("EventName") or ""
 
         if "ObjectAccessed" in event_name:
-            logger.info("Ignoring access event")
+            startup_logger.info("Ignoring access event")
             continue
 
         allowed_prefixes = ("s3:ObjectCreated:", "s3:ObjectRemoved:")
         if not event_name.startswith(allowed_prefixes):
-            logger.info("Ignoring non-create/delete event")
+            startup_logger.info("Ignoring non-create/delete event")
             continue
 
         s3 = r.get("s3") or {}
         bucket = (s3.get("bucket") or {}).get("name")
         obj = s3.get("object") or {}
-        object_key = obj.get("key")
-        etag = obj.get("eTag") or ""
 
+        object_key = obj.get("key")
         if not bucket or not object_key:
-            logger.warning("MinIO record missing bucket/object_key")
+            startup_logger.warning("MinIO record missing bucket/object_key")
             continue
 
         object_key = unquote_plus(object_key)
-        event_id = f"{bucket}:{object_key}:{etag}:{event_name}"
+
+        if object_key.startswith(HIGHLIGHT_PREFIX):
+            startup_logger.info(
+                "Skipping derived artifact event",
+                extra={"bucket": bucket, "object_key": object_key, "event": event_name},
+            )
+            continue
+
+        etag = obj.get("eTag") or obj.get("etag") or obj.get("ETag") or ""
+        sequencer = obj.get("sequencer") or ""
+        size = obj.get("size") or ""
+
+        fingerprint = sequencer or etag or str(size) or "no-fingerprint"
+        event_id = f"{bucket}:{object_key}:{event_name}:{fingerprint}"
+
+        startup_logger.info(
+            "MinIO event details",
+            extra={
+                "bucket": bucket,
+                "object_key": object_key,
+                "event": event_name,
+                "etag": etag,
+                "sequencer": sequencer,
+                "size": size,
+                "event_id": event_id,
+            },
+        )
 
         if event_already_done(event_id):
-            logger.info("Event already processed, skipping")
+            startup_logger.info("Event already processed, skipping", extra={"event_id": event_id})
             continue
 
         mark_event_processing(event_id, bucket, object_key, etag)
@@ -162,50 +202,88 @@ def process_minio_event(payload):
 
         for attempt in range(1, max_retries + 1):
             try:
+                # DELETE EVENT
                 if event_name.startswith("s3:ObjectRemoved:"):
-                    logger.info("Processing delete event")
-                    content_hashes = delete_document(document_name=object_key)
-                    delete_vectors(content_hashes)
+                    startup_logger.info("Processing delete event", extra={"object_key": object_key})
+
+                    content_hashes = delete_by_object_key(object_key)
+                    if content_hashes:
+                        delete_vectors(content_hashes)
+
+                    delete_vectors_by_object_key(object_key)
+
                     mark_event_done(event_id)
-                    logger.info("Delete done")
+                    startup_logger.info("Delete done", extra={"deleted_chunks": len(content_hashes or [])})
                     last_err = None
                     break
 
-                logger.info("Downloading from MinIO")
+                # CREATE / UPDATE EVENT (REPLACE)
+                old_hashes = delete_by_object_key(object_key)
+                if old_hashes:
+                    delete_vectors(old_hashes)
+
+                delete_vectors_by_object_key(object_key)
+
+                startup_logger.info(
+                    "Replaced existing document",
+                    extra={"object_key": object_key, "deleted_chunks": len(old_hashes or [])},
+                )
+
+                startup_logger.info("Downloading from MinIO", extra={"object_key": object_key})
                 local_path = download_object(bucket, object_key)
 
-                logger.info("Calling ingestion pipeline")
+                startup_logger.info("Calling ingestion pipeline", extra={"object_key": object_key})
                 ingest(
                     file_path=local_path,
                     document_name=object_key,
                     bucket=bucket,
                     object_key=object_key,
-                    etag=etag
+                    etag=etag,
                 )
 
                 mark_event_done(event_id)
-                logger.info("Ingestion done")
+                startup_logger.info("Ingestion done", extra={"object_key": object_key})
                 last_err = None
                 break
 
             except Exception as e:
                 last_err = str(e)
-                logger.exception("Ingestion attempt failed", extra={"attempt": attempt})
+                startup_logger.exception(
+                    "Ingestion attempt failed",
+                    extra={"attempt": attempt, "object_key": object_key, "event_id": event_id},
+                )
                 if attempt < max_retries:
                     time.sleep(base_sleep * (2 ** (attempt - 1)))
 
         if last_err:
             mark_event_failed(event_id, last_err)
             write_dead_letter(event_id, bucket, object_key, etag, last_err, payload)
-            logger.error("Dead-lettered MinIO event")
+            startup_logger.error("Dead-lettered MinIO event", extra={"event_id": event_id})
 
 
 @app.post("/query")
-def query_rag(req: QueryRequest):
-    return rag_answer(req.query)
+def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return full response when true")):
+    full = rag_answer(req.query)
 
+    if debug:
+        return full
 
-admin_logger = get_logger("api.admin")
+    return {
+        "answer": full.get("answer"),
+        "confidence_score": full.get("confidence_score"),
+        "confidence_label": full.get("confidence_label"),
+        "confidence_reason": full.get("confidence_reason"),
+        "sources": [
+            {
+                "doc_name": s.get("doc_name"),
+                "page_number": s.get("page_number"),
+                "section": s.get("section"),
+            }
+            for s in (full.get("sources") or [])[:3]
+        ],
+        "highlighted_pdf_url": full.get("highlighted_pdf_url"),
+        "time_taken_seconds": full.get("metadata", {}).get("duration_seconds"),
+    }
 
 
 @app.post("/admin/reindex")
@@ -218,6 +296,7 @@ def admin_reindex(prefix: Optional[str] = None, limit: Optional[int] = None):
         admin_logger.exception("Failed to list objects from MinIO")
         raise HTTPException(status_code=500, detail="Failed to list objects from MinIO")
 
+    object_keys = [k for k in object_keys if not (k or "").startswith(HIGHLIGHT_PREFIX)]
     if limit:
         object_keys = object_keys[:limit]
 
@@ -229,17 +308,22 @@ def admin_reindex(prefix: Optional[str] = None, limit: Optional[int] = None):
 
     for key in object_keys:
         try:
+            old_hashes = delete_by_object_key(key)
+            if old_hashes:
+                delete_vectors(old_hashes)
+            delete_vectors_by_object_key(key)
+
             local_path = download_object(bucket, key)
             ingest(
                 file_path=local_path,
                 document_name=key,
                 bucket=bucket,
                 object_key=key,
-                etag=""
+                etag="",
             )
             success += 1
         except Exception as e:
-            admin_logger.exception("Reindex failed for object")
+            admin_logger.exception("Reindex failed for object", extra={"object_key": key})
             failures.append({"object_key": key, "error": str(e)})
 
     return {
@@ -256,13 +340,15 @@ def admin_reindex(prefix: Optional[str] = None, limit: Optional[int] = None):
 def admin_delete_document(
     document_name: str = Query(..., description="FULL MinIO object_key stored in chunk_metadata.document_name"),
     delete_from_minio: bool = Query(False, description="Also delete the original object from MinIO"),
-    bucket: str = Query(None, description="MinIO bucket (defaults to MINIO_BUCKET)")
+    bucket: str = Query(None, description="MinIO bucket (defaults to MINIO_BUCKET)"),
 ):
     bucket = bucket or MINIO_BUCKET
     object_key = document_name
 
-    content_hashes = delete_document(document_name=document_name)
-    delete_vectors(content_hashes)
+    content_hashes = delete_by_object_key(object_key)
+    if content_hashes:
+        delete_vectors(content_hashes)
+    delete_vectors_by_object_key(object_key)
 
     if delete_from_minio:
         try:
@@ -270,16 +356,16 @@ def admin_delete_document(
         except Exception as e:
             raise HTTPException(
                 status_code=500,
-                detail=f"Deleted vectors/metadata, but failed to delete MinIO object: {str(e)}"
+                detail=f"Deleted vectors/metadata, but failed to delete MinIO object: {str(e)}",
             )
 
     return {
         "status": "deleted",
         "document_name": document_name,
-        "deleted_chunks": len(content_hashes),
+        "deleted_chunks": len(content_hashes or []),
         "deleted_from_minio": bool(delete_from_minio),
         "bucket": bucket,
-        "object_key": object_key
+        "object_key": object_key,
     }
 
 
@@ -291,8 +377,10 @@ def admin_update_document(
     bucket = bucket or MINIO_BUCKET
     document_name = object_key
 
-    old_hashes = delete_document(document_name=document_name)
-    delete_vectors(old_hashes)
+    old_hashes = delete_by_object_key(object_key)
+    if old_hashes:
+        delete_vectors(old_hashes)
+    delete_vectors_by_object_key(object_key)
 
     try:
         local_path = download_object(bucket, object_key)
@@ -305,7 +393,7 @@ def admin_update_document(
             document_name=document_name,
             bucket=bucket,
             object_key=object_key,
-            etag=""
+            etag="",
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Re-ingestion failed: {str(e)}")
@@ -315,5 +403,5 @@ def admin_update_document(
         "document_name": document_name,
         "bucket": bucket,
         "object_key": object_key,
-        "previous_chunks_deleted": len(old_hashes),
+        "previous_chunks_deleted": len(old_hashes or []),
     }

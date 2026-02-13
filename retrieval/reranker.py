@@ -1,6 +1,6 @@
 # retrieval/reranker.py
 import time
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 import torch
 from sentence_transformers import CrossEncoder
@@ -43,15 +43,26 @@ def get_reranker() -> CrossEncoder:
     except Exception:
         _reranker_device = device
 
-    logger.info("Reranker loaded", extra={"device": _reranker_device, "load_time_s": round(time.perf_counter() - start, 2)})
+    logger.info(
+        "Reranker loaded",
+        extra={"device": _reranker_device, "load_time_s": round(time.perf_counter() - start, 2)},
+    )
     return _reranker_model
 
 
 def _build_rerank_text(chunk: Dict[str, Any]) -> str:
+    """
+    Build text used for cross-encoder ranking.
+    IMPORTANT: if the actual chunk text is empty, return empty so we skip it
+    (ranking only a header isn't useful and can distort scoring).
+    """
     payload = chunk.get("payload") or chunk.get("metadata") or {}
     text = (payload.get("text") or chunk.get("text") or "").strip()
 
-    section = (payload.get("section_title") or "Unknown Section").strip()
+    if not text:
+        return ""
+
+    section = (payload.get("section_title") or "").strip()
     page_number = payload.get("page_number")
     total_pages = payload.get("total_pages")
 
@@ -70,6 +81,7 @@ def _build_rerank_text(chunk: Dict[str, Any]) -> str:
     header = "\n".join(header_parts).strip()
     if header:
         return header + "\n\n" + text
+
     return text
 
 
@@ -90,14 +102,15 @@ def rerank(
 
     reranker = get_reranker()
 
-    pairs = []
-    kept_chunks = []
+    pairs: List[List[str]] = []
+    kept_chunks: List[Dict[str, Any]] = []
 
     for c in chunks:
         rerank_text = _build_rerank_text(c)
         if not rerank_text:
             continue
 
+        # Normalize payload.text (used later in RAG context builder)
         if "payload" not in c or c["payload"] is None:
             c["payload"] = {}
         c["payload"]["text"] = (c["payload"].get("text") or c.get("text") or "").strip()
@@ -109,16 +122,37 @@ def rerank(
         return []
 
     start = time.perf_counter()
+
     try:
         scores = reranker.predict(pairs, batch_size=batch_size, show_progress_bar=show_progress_bar)
-
-        scored = list(zip([float(s) for s in scores], kept_chunks))
+        scored: List[Tuple[float, Dict[str, Any]]] = list(zip([float(s) for s in scores], kept_chunks))
         scored.sort(key=lambda x: x[0], reverse=True)
 
-        filtered = [(s, c) for (s, c) in scored if s >= min_score_threshold]
+        # Debug stats
+        s_vals = [s for s, _ in scored]
+        s_min = min(s_vals) if s_vals else None
+        s_max = max(s_vals) if s_vals else None
+
+        # Apply threshold
+        filtered = [(s, c) for (s, c) in scored if s >= float(min_score_threshold)]
         filtered = filtered[:top_k]
 
+        # ✅ SAFETY: if threshold removed everything, fallback to top_k best anyway
+        if not filtered:
+            logger.warning(
+                "Reranker threshold filtered all results; falling back to top_k without threshold",
+                extra={
+                    "min_score_threshold": float(min_score_threshold),
+                    "score_min": s_min,
+                    "score_max": s_max,
+                    "kept": len(kept_chunks),
+                    "top_k": top_k,
+                },
+            )
+            filtered = scored[:top_k]
+
         out = [c for (s, c) in filtered]
+
         if return_scores:
             for (s, c) in filtered:
                 c["rerank_score"] = round(float(s), 4)
@@ -129,6 +163,9 @@ def rerank(
                 "input": len(chunks),
                 "kept": len(kept_chunks),
                 "returned": len(out),
+                "min_score_threshold": float(min_score_threshold),
+                "score_min": s_min,
+                "score_max": s_max,
                 "time_s": round(time.perf_counter() - start, 2),
             },
         )
@@ -137,4 +174,5 @@ def rerank(
 
     except Exception:
         logger.error("Reranking failed", exc_info=True)
+        # Fail-open: return top_k original chunks
         return chunks[:top_k]

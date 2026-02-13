@@ -59,14 +59,19 @@ def init_metadata_table():
 
     ddl_indexes = """
     CREATE INDEX IF NOT EXISTS idx_chunk_metadata_document_id
-      ON chunk_metadata(document_id);
+    ON chunk_metadata(document_id);
 
     CREATE INDEX IF NOT EXISTS idx_chunk_metadata_document_name
-      ON chunk_metadata(document_name);
+    ON chunk_metadata(document_name);
 
     CREATE INDEX IF NOT EXISTS idx_chunk_metadata_object_key
-      ON chunk_metadata(object_key);
+    ON chunk_metadata(object_key);
+
+    CREATE INDEX IF NOT EXISTS idx_chunk_metadata_chunk_text_fts
+    ON chunk_metadata
+    USING GIN (to_tsvector('english', chunk_text));
     """
+
 
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -270,3 +275,136 @@ def write_dead_letter(
         with conn.cursor() as cur:
             cur.execute(q1, (error, payload_json, event_id))
             cur.execute(q2, (event_id, bucket, object_key, etag, error, payload_json))
+
+def cleanup_old_events(days: int = 30) -> int:
+    q = "DELETE FROM ingestion_events WHERE created_at < NOW() - (%s || ' days')::interval;"
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q, (str(days),))
+            return cur.rowcount
+
+def delete_by_object_key(object_key: str) -> List[str]:
+    q_select = "SELECT content_hash FROM chunk_metadata WHERE object_key=%s;"
+    q_delete = "DELETE FROM chunk_metadata WHERE object_key=%s;"
+    hashes: List[str] = []
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q_select, (object_key,))
+            rows = cur.fetchall() or []
+            hashes = [r[0] for r in rows]
+            cur.execute(q_delete, (object_key,))
+
+    logger.info("Deleted document metadata by object_key", extra={"object_key": object_key, "chunks": len(hashes)})
+    return hashes
+       
+def keyword_search_chunks(
+    query: str,
+    limit: int = 40,
+    object_key: Optional[str] = None,
+    document_name: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Postgres full-text fallback (BM25-ish ranking via ts_rank_cd).
+    Returns rows including chunk_text + bm25_score.
+    """
+
+    q = (query or "").strip()
+    if not q:
+        return []
+
+    where = []
+    params: List[Any] = []
+
+    # Optional filters
+    if object_key:
+        where.append("object_key = %s")
+        params.append(object_key)
+
+    if document_name:
+        where.append("document_name = %s")
+        params.append(document_name)
+
+    # FTS match
+    where.append("to_tsvector('english', chunk_text) @@ websearch_to_tsquery('english', %s)")
+    params.append(q)
+
+    where_sql = " AND ".join(where)
+
+    sql = f"""
+    SELECT
+        content_hash,
+        document_id,
+        document_name,
+        bucket,
+        object_key,
+        total_pages,
+        page_number,
+        chunk_length_chars,
+        domain,
+        section_title,
+        vector_version,
+        chunk_text,
+        ts_rank_cd(
+            to_tsvector('english', chunk_text),
+            websearch_to_tsquery('english', %s)
+        ) AS bm25_score
+    FROM chunk_metadata
+    WHERE {where_sql}
+    ORDER BY bm25_score DESC
+    LIMIT %s;
+    """
+
+    # NOTE: websearch_to_tsquery used twice => add query again
+    params2 = [q] + params + [int(limit)]
+
+    try:
+        with _conn() as conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(sql, params2)
+                return cur.fetchall() or []
+    except Exception:
+        logger.warning("Postgres FTS search failed; trying ILIKE fallback", exc_info=True)
+
+    # ILIKE fallback (slower but robust)
+    sql2_where = []
+    params3: List[Any] = []
+
+    if object_key:
+        sql2_where.append("object_key = %s")
+        params3.append(object_key)
+    if document_name:
+        sql2_where.append("document_name = %s")
+        params3.append(document_name)
+
+    sql2_where.append("chunk_text ILIKE %s")
+    params3.append(f"%{q}%")
+
+    where2 = " AND ".join(sql2_where)
+
+    sql2 = f"""
+    SELECT
+        content_hash,
+        document_id,
+        document_name,
+        bucket,
+        object_key,
+        total_pages,
+        page_number,
+        chunk_length_chars,
+        domain,
+        section_title,
+        vector_version,
+        chunk_text,
+        0.0 AS bm25_score
+    FROM chunk_metadata
+    WHERE {where2}
+    LIMIT %s;
+    """
+
+    params3.append(int(limit))
+
+    with _conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql2, params3)
+            return cur.fetchall() or []

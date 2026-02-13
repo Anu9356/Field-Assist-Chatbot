@@ -9,8 +9,9 @@ from config import QDRANT_COLLECTION
 
 logger = get_logger("retrieval.retriever")
 
-DEFAULT_SCORE_THRESHOLD = 0.25
-DEFAULT_RETRIEVAL_LIMIT = 15
+DEFAULT_SCORE_THRESHOLD = 0.10   
+DEFAULT_RETRIEVAL_LIMIT = 40    
+
 
 
 def _diversify_by_document(candidates: List[Dict[str, Any]], max_per_document: int) -> List[Dict[str, Any]]:

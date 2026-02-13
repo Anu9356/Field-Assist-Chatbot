@@ -1,6 +1,8 @@
 # vectorstore/qdrant_client.py
 import uuid
+import os 
 from typing import List, Dict, Any, Optional
+from qdrant_client.models import MatchAny
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
@@ -8,26 +10,36 @@ from qdrant_client.models import (
     Filter, FieldCondition, MatchValue
 )
 
-from config import QDRANT_URL, QDRANT_COLLECTION, VECTOR_DIM
+from config import QDRANT_URL, QDRANT_COLLECTION, VECTOR_DIM,QDRANT_VACUUM_MIN_VECTOR_NUMBER,QDRANT_DELETED_THRESHOLD
 
 client = QdrantClient(url=QDRANT_URL)
-
+from qdrant_client.models import Filter, FieldCondition, MatchValue
 _QDRANT_NAMESPACE = uuid.UUID("12345678-1234-5678-1234-567812345678")
 
 
 def _id_from_content_hash(content_hash: str) -> str:
     return str(uuid.uuid5(_QDRANT_NAMESPACE, content_hash))
 
-
 def ensure_collection():
     collections = client.get_collections().collections
     existing = {c.name for c in collections}
-    if QDRANT_COLLECTION in existing:
-        return
 
-    client.create_collection(
+    if QDRANT_COLLECTION not in existing:
+        client.create_collection(
+            collection_name=QDRANT_COLLECTION,
+            vectors_config=VectorParams(size=VECTOR_DIM, distance=Distance.COSINE),
+        )
+
+    # Always enforce optimizer config automatically (even if collection already exists)
+    vacuum_min = QDRANT_VACUUM_MIN_VECTOR_NUMBER
+    deleted_threshold = QDRANT_DELETED_THRESHOLD
+
+    client.update_collection(
         collection_name=QDRANT_COLLECTION,
-        vectors_config=VectorParams(size=VECTOR_DIM, distance=Distance.COSINE),
+        optimizer_config={
+            "vacuum_min_vector_number": vacuum_min,
+            "deleted_threshold": deleted_threshold,
+        },
     )
 
 
@@ -66,6 +78,62 @@ def delete_vectors(content_hashes: List[str]):
         wait=True,
     )
 
+def delete_vectors_by_hashes_filter(content_hashes: List[str]) -> None:
+    """
+    Deletes points by payload filter: content_hash IN [...]
+    Works even if point IDs are not derived from content_hash.
+    """
+    if not content_hashes:
+        return
+
+    flt = Filter(
+        must=[FieldCondition(key="content_hash", match=MatchAny(any=content_hashes))]
+    )
+
+    client.delete(
+        collection_name=QDRANT_COLLECTION,
+        points_selector=flt,
+        wait=True,
+    )
+
+
+def delete_vectors_robust(content_hashes: List[str]) -> None:
+    """
+    Best deletion: try by deterministic IDs (fast), then also by payload filter (safe).
+    This covers legacy vectors that were inserted with a different ID scheme.
+    """
+    if not content_hashes:
+        return
+
+    # 1) Delete by deterministic UUID5 ids
+    try:
+        delete_vectors(content_hashes)
+    except Exception:
+        pass
+
+    # 2) Delete by payload filter (legacy-safe)
+    try:
+        delete_vectors_by_hashes_filter(content_hashes)
+    except Exception:
+        pass
+
+
+def delete_vectors_by_object_key(object_key: str) -> int:
+    """
+    Deletes all vectors for a document by object_key.
+    Useful if you want "delete everything for file" regardless of hashes.
+    """
+    flt = Filter(
+        must=[FieldCondition(key="object_key", match=MatchValue(value=object_key))]
+    )
+    client.delete(
+        collection_name=QDRANT_COLLECTION,
+        points_selector=flt,
+        wait=True,
+    )
+    # Best-effort count after delete
+    res = client.count(collection_name=QDRANT_COLLECTION, count_filter=flt, exact=True)
+    return int(res.count or 0)
 
 # -------------------------
 # New: per-document helpers

@@ -77,8 +77,7 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
                 continue
 
             content_hash = _hash_text(
-                f"{metadata.get('document')}|{page_no}|{idx}|{chunk_text_value}"
-            )
+                f"{metadata.get('object_key')}|{page_no}|{idx}|{chunk_text_value}")
 
             if chunk_exists(content_hash):
                 prev_chunk_text = chunk_text_value
@@ -169,10 +168,16 @@ def ingest(
     etag: str = "",
     **extra_metadata
 ):
+    # Source of truth:
+    # - object_key must be the exact MinIO key
+    # - document_name should match object_key to keep deletes consistent
+    resolved_object_key = object_key or document_name or os.path.basename(file_path)
+    resolved_document_name = resolved_object_key  # IMPORTANT: make deletes consistent
+
     metadata = {
-        "document": document_name or os.path.basename(file_path),
+        "document": resolved_document_name,
         "bucket": bucket,
-        "object_key": object_key,
+        "object_key": resolved_object_key,
         "etag": etag,
         **extra_metadata,
     }

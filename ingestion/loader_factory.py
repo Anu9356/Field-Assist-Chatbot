@@ -1,5 +1,5 @@
 # ingestion/loader_factory.py
-
+import os
 import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -19,6 +19,17 @@ try:
     logger.info("unstructured available and enabled")
 except Exception:
     logger.warning("unstructured not available – falling back to basic loaders")
+
+
+def _env_bool(name: str, default: str = "false") -> bool:
+    return (os.getenv(name, default) or default).strip().lower() in ("1", "true", "yes", "y", "on")
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except Exception:
+        return default
 
 
 def load_document(
@@ -45,55 +56,28 @@ def load_document(
     logger.info("Loading document", extra={"file": str(path), "ext": ext})
 
     # ─────────────────────────────────────────────
-    # 1️⃣ Primary: unstructured with fallbacks
+    #  Primary: unstructured (currently disabled in your code)
     # ─────────────────────────────────────────────
-    # if _unstructured_available and _partition:
-    #     for current_strategy in ["hi_res", "ocr_only", "fast"]:
-    #         try:
-    #             logger.info(f"Attempting unstructured partition with strategy='{current_strategy}'")
-    #             elements = _partition(
-    #                 filename=str(path),
-    #                 strategy=current_strategy,
-    #                 languages=languages,
-    #                 infer_table_structure=True,  # optional
-    #             )
-    #             logger.info(f"unstructured ({current_strategy}) returned {len(elements)} raw elements")
-
-    #             pages: Dict[int, List[str]] = {}
-    #             for el in elements:
-    #                 page = el.metadata.page_number or 1
-    #                 text = (el.text or "").strip()
-    #                 if text:
-    #                     pages.setdefault(page, []).append(text)
-
-    #             results = [
-    #                 {"page": p, "text": "\n".join(t)}
-    #                 for p, t in sorted(pages.items())
-    #             ]
-
-    #             logger.info(f"Processed to {len(results)} pages with text ({current_strategy})")
-
-    #             if results:
-    #                 duration = round(time.perf_counter() - start, 2)
-    #                 logger.info(
-    #                     "Document loaded via unstructured",
-    #                     extra={"pages": len(results), "time": duration, "strategy": current_strategy}
-    #                 )
-    #                 return results
-
-    #         except Exception as e:
-    #             logger.error(f"unstructured ({current_strategy}) failed – trying next strategy", exc_info=True)
-
-    #     logger.warning("All unstructured strategies returned empty/no usable text – forcing fallback")
+    # Keep it commented as you already had it.
 
     # ─────────────────────────────────────────────
-    # 2️⃣ Fallback loaders
+    # 2️ Fallback loaders
     # ─────────────────────────────────────────────
     logger.info("Entering fallback loaders")
 
     if ext == ".pdf":
         from ingestion.pdf_loader import load_pdf
-        pages = load_pdf(str(path))
+
+        # OCR flags from env (defaults are SAFE + FAST)
+        # OCR runs only when text is short AND page has images.
+        pages = load_pdf(
+            str(path),
+            extract_tables=_env_bool("PDF_EXTRACT_TABLES", "true"),
+            max_pages=None,
+            ocr_fallback=_env_bool("PDF_OCR_FALLBACK", "true"),
+            ocr_min_text_chars=_env_int("PDF_OCR_MIN_TEXT_CHARS", 120),
+            ocr_dpi=_env_int("PDF_OCR_DPI", 200),
+        )
 
     elif ext in {".png", ".jpg", ".jpeg"}:
         from ingestion.image_loader import load_image
@@ -106,9 +90,10 @@ def load_document(
     else:
         raise ValueError(f"Unsupported document type: {ext}")
 
+    duration = round(time.perf_counter() - start, 2)
     logger.info(
         "Document loaded via fallback loader",
-        extra={"pages": len(pages), "loader": "basic"}
+        extra={"pages": len(pages), "loader": "basic", "time_s": duration}
     )
 
     return pages

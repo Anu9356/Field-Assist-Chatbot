@@ -1,5 +1,4 @@
 # ingestion/image_loader.py
-import logging
 import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -8,133 +7,196 @@ from api.logger import get_logger
 
 logger = get_logger("ingestion.image_loader")
 
-# ────────────────────────────────────────────────
-# Singleton PaddleOCR instance (heavy to initialize)
-# ────────────────────────────────────────────────
-_ocr_engine: Optional[Any] = None
+# Cache engines
+_paddle_ocr: Optional[Any] = None
+_paddle_available: Optional[bool] = None
+_tesseract_available: Optional[bool] = None
 
 
-def _get_ocr_engine() -> Any:
+def _try_init_paddle() -> Optional[Any]:
     """
-    Lazy-load and cache PaddleOCR instance.
-    Only initializes once per process.
+    Best-effort PaddleOCR init.
+    Returns PaddleOCR instance, or None if not available.
     """
-    global _ocr_engine
-    if _ocr_engine is not None:
-        return _ocr_engine
+    global _paddle_ocr, _paddle_available
+
+    if _paddle_available is False:
+        return None
+    if _paddle_ocr is not None:
+        return _paddle_ocr
 
     start = time.perf_counter()
     try:
-        logger.info("Initializing PaddleOCR (this may take a few seconds)")
-        from paddleocr import PaddleOCR  # lazy import inside function
+        logger.info("Initializing PaddleOCR (optional)")
+        from paddleocr import PaddleOCR  # lazy import
 
-        _ocr_engine = PaddleOCR(
+        _paddle_ocr = PaddleOCR(
             use_angle_cls=True,
             lang="en",
-            use_gpu=False,           # change to True if you have CUDA + paddlepaddle-gpu
-            show_log=False           # suppress PaddleOCR internal logs
+            use_gpu=False,
+            show_log=False,
         )
-        logger.info(f"PaddleOCR initialized in {time.perf_counter() - start:.2f} seconds")
-        return _ocr_engine
-
-    except ImportError as ie:
-        logger.error("PaddleOCR or its dependencies not installed", exc_info=True)
-        raise RuntimeError(
-            "PaddleOCR is required for image OCR. "
-            "Install with: pip install paddleocr paddlepaddle"
-        ) from ie
+        _paddle_available = True
+        logger.info("PaddleOCR initialized", extra={"time_s": round(time.perf_counter() - start, 2)})
+        return _paddle_ocr
     except Exception as e:
-        logger.error("Failed to initialize PaddleOCR", exc_info=True)
-        raise RuntimeError("PaddleOCR initialization failed") from e
+        _paddle_available = False
+        _paddle_ocr = None
+        logger.warning("PaddleOCR not available; will fallback to Tesseract", extra={"error": str(e)})
+        return None
+
+
+def _check_tesseract_available() -> bool:
+    """
+    Best-effort check for pytesseract + Pillow.
+    """
+    global _tesseract_available
+    if _tesseract_available is not None:
+        return _tesseract_available
+
+    try:
+        import pytesseract  # noqa: F401
+        from PIL import Image  # noqa: F401
+        _tesseract_available = True
+        logger.info("Tesseract OCR is available")
+        return True
+    except Exception as e:
+        _tesseract_available = False
+        logger.error("Tesseract OCR not available", extra={"error": str(e)})
+        return False
+
+
+def _ocr_with_paddle(image_path: str, min_confidence: float) -> Dict[str, Any]:
+    """
+    Returns {"text": "...", "engine": "paddle", "raw": optional}
+    """
+    ocr = _try_init_paddle()
+    if ocr is None:
+        return {"text": "", "engine": "paddle"}
+
+    start = time.perf_counter()
+    result = ocr.ocr(image_path, cls=True)
+
+    lines = []
+    if result and result[0]:
+        for line in result[0]:
+            if len(line) >= 2:
+                _, (txt, conf) = line
+                try:
+                    conf_f = float(conf)
+                except Exception:
+                    conf_f = 0.0
+                if conf_f >= min_confidence and (txt or "").strip():
+                    lines.append(txt.strip())
+
+    text = " ".join(lines).strip()
+    return {
+        "text": text,
+        "engine": "paddle",
+        "time_s": round(time.perf_counter() - start, 2),
+        "raw": result,
+    }
+
+
+def _ocr_with_tesseract(image_path: str) -> Dict[str, Any]:
+    """
+    Returns {"text": "...", "engine": "tesseract"}
+    """
+    if not _check_tesseract_available():
+        return {"text": "", "engine": "tesseract"}
+
+    start = time.perf_counter()
+    try:
+        from PIL import Image
+        import pytesseract
+
+        img = Image.open(image_path)
+        txt = pytesseract.image_to_string(img, lang="eng")
+        text = (txt or "").strip()
+        return {
+            "text": text,
+            "engine": "tesseract",
+            "time_s": round(time.perf_counter() - start, 2),
+        }
+    except Exception as e:
+        logger.exception("Tesseract OCR failed", extra={"image_path": image_path, "error": str(e)})
+        return {"text": "", "engine": "tesseract"}
 
 
 def load_image(
     path: str,
-    min_confidence: float = 0.4,           # optional: filter very low-confidence detections
-    return_full_result: bool = False       # for debugging / advanced use
+    min_confidence: float = 0.4,
+    return_full_result: bool = False,
 ) -> List[Dict[str, Any]]:
     """
-    Load and perform OCR on a single image file.
+    Load and OCR a single image file.
+    Tries PaddleOCR first (if available), then falls back to Tesseract.
 
     Returns:
-        List of page-like dicts (usually 1 item for single image):
         [{"text": str, "page": 1, ...}]
-
-    Raises:
-        FileNotFoundError, ValueError, RuntimeError
     """
-    path = str(Path(path).resolve())  # normalize path
-
+    path = str(Path(path).resolve())
     log_extra = {"image_path": path}
 
     if not Path(path).is_file():
         logger.error("Image file not found", extra=log_extra)
         raise FileNotFoundError(f"Image not found: {path}")
 
-    # Optional: basic file type check
     supported_ext = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".webp"}
     if Path(path).suffix.lower() not in supported_ext:
         logger.warning(
             "Uncommon image extension – OCR may fail",
-            extra={**log_extra, "extension": Path(path).suffix}
+            extra={**log_extra, "extension": Path(path).suffix},
         )
 
-    try:
-        ocr = _get_ocr_engine()
+    # 1) Paddle attempt
+    paddle_out = _ocr_with_paddle(path, min_confidence=min_confidence)
+    text = (paddle_out.get("text") or "").strip()
 
-        start = time.perf_counter()
-        logger.debug("Starting OCR on image", extra=log_extra)
+    engine_used = "paddle"
+    ocr_time = paddle_out.get("time_s", None)
+    raw = paddle_out.get("raw", None)
 
-        result = ocr.ocr(path, cls=True)  # cls=True reuses angle classification
+    # 2) Fallback to Tesseract if Paddle produced nothing OR Paddle not available
+    if not text:
+        tess_out = _ocr_with_tesseract(path)
+        text = (tess_out.get("text") or "").strip()
+        engine_used = "tesseract"
+        ocr_time = tess_out.get("time_s", None)
+        raw = None
 
-        if not result or not result[0]:
-            logger.warning("No text detected in image", extra=log_extra)
-            text = ""
-        else:
-            # Filter by confidence if desired
-            lines = []
-            for line in result[0]:
-                if len(line) >= 2:
-                    bbox, (txt, conf) = line
-                    if conf >= min_confidence:
-                        lines.append(txt)
-                    else:
-                        logger.debug(
-                            "Low confidence text skipped",
-                            extra={**log_extra, "text": txt[:50], "conf": conf}
-                        )
-
-            text = " ".join(lines).strip()
-
-        duration = time.perf_counter() - start
+    if text:
         logger.info(
-            "OCR completed | chars: %d | time: %.2fs",
-            len(text),
-            duration,
-            extra={**log_extra, "text_preview": text[:120] + "..." if text else "<empty>"}
+            "OCR completed",
+            extra={
+                **log_extra,
+                "engine": engine_used,
+                "chars": len(text),
+                "time_s": ocr_time,
+                "text_preview": (text[:120] + "...") if len(text) > 120 else text,
+            },
+        )
+    else:
+        logger.warning(
+            "OCR produced empty text",
+            extra={**log_extra, "engine": engine_used},
         )
 
-        page_data = {
-            "text": text,
-            "page": 1,
-            "source_type": "image",
-            "ocr_time_seconds": round(duration, 2),
-        }
-
-        if return_full_result:
-            page_data["ocr_raw"] = result
-
-        return [page_data]
-
-    except Exception as e:
-        logger.error(
-            "OCR processing failed",
-            exc_info=True,
-            extra={**log_extra, "error_type": type(e).__name__}
+    if not text:
+        raise RuntimeError(
+            "OCR produced empty text. Ensure either PaddleOCR+paddlepaddle works or Tesseract (pytesseract+Pillow) is installed."
         )
-        if "paddle" in str(e).lower() or "onnx" in str(e).lower():
-            detail = "PaddleOCR runtime error – check installation & model files"
-        else:
-            detail = str(e)
 
-        raise RuntimeError(f"Failed to OCR image {path}: {detail}") from e
+    page_data: Dict[str, Any] = {
+        "text": text,
+        "page": 1,
+        "source_type": "image",
+        "ocr_engine": engine_used,
+    }
+    if ocr_time is not None:
+        page_data["ocr_time_seconds"] = ocr_time
+
+    if return_full_result and engine_used == "paddle":
+        page_data["ocr_raw"] = raw
+
+    return [page_data]

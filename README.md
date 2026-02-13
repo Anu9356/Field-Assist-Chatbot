@@ -17,6 +17,10 @@ field-assist/
 │ ├── pdf_loader.py
 │ ├── domain_classifier.py # Domain tagging (POC-safe)
 │ └── minio_client.py # MinIO download & utilities
+  └── domain_schema.py
+  └── chunker.py
+  └── image_loader.py
+  └── metadata_enricher.py
 │
 ├── retrieval/
 │ ├── retriever.py # Dense retrieval from Qdrant
@@ -24,10 +28,13 @@ field-assist/
 │
 ├── rag/
 │ └── rag_chain.py # End-to-end RAG pipeline
-│
+│ └── citation_formatter.py
+  └── pdf_highlighter.py
+  └── section_title.py
 ├── embeddings/
 │ └── hf_embeddings.py # HuggingFace embeddings (CPU)
-│
+│ 
+
 ├── vectorstore/
 │ └── qdrant_client.py # Qdrant connection & operations
 │
@@ -39,5 +46,6 @@ field-assist/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── README.md
-├── .env.example
+├── .env
 └── .gitignore
+└── .dockerignore
