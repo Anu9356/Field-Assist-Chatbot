@@ -270,3 +270,118 @@ def write_dead_letter(
         with conn.cursor() as cur:
             cur.execute(q1, (error, payload_json, event_id))
             cur.execute(q2, (event_id, bucket, object_key, etag, error, payload_json))
+
+
+# ==============================
+# EXTENDED DOCUMENT SCHEMA
+# ==============================
+
+def init_extended_schema():
+    ddl_documents = """
+        CREATE TABLE IF NOT EXISTS documents (
+            document_id TEXT PRIMARY KEY,
+            document_name TEXT,
+            bucket TEXT,
+            object_key TEXT,
+            etag TEXT,
+            domain TEXT,
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            updated_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        """
+
+
+    ddl_alter_chunk = """
+        -- Remove document_type if exists
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM information_schema.columns 
+                    WHERE table_name='chunk_metadata' AND column_name='document_type') THEN
+                ALTER TABLE chunk_metadata DROP COLUMN document_type;
+            END IF;
+        END$$;
+
+        -- Ensure domain exists
+        ALTER TABLE chunk_metadata
+            ADD COLUMN IF NOT EXISTS domain TEXT;
+        """
+    ddl_equipment = """
+        CREATE TABLE IF NOT EXISTS equipment (
+            equipment_id SERIAL PRIMARY KEY,
+            equipment_name TEXT UNIQUE NOT NULL,
+            created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+    """
+
+    ddl_document_equipment = """
+        CREATE TABLE IF NOT EXISTS document_equipment (
+            document_id TEXT NOT NULL,
+            equipment_id INT NOT NULL,
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            PRIMARY KEY (document_id, equipment_id),
+            FOREIGN KEY (document_id) REFERENCES documents(document_id) ON DELETE CASCADE,
+            FOREIGN KEY (equipment_id) REFERENCES equipment(equipment_id) ON DELETE CASCADE
+        );
+    """
+
+    ddl_equipment_indexes = """
+        CREATE INDEX IF NOT EXISTS idx_equipment_name
+            ON equipment(equipment_name);
+
+        CREATE INDEX IF NOT EXISTS idx_document_equipment_doc
+            ON document_equipment(document_id);
+
+        CREATE INDEX IF NOT EXISTS idx_document_equipment_eq
+            ON document_equipment(equipment_id);
+    """
+
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl_documents)
+            cur.execute(ddl_alter_chunk)
+            cur.execute(ddl_equipment)
+            cur.execute(ddl_document_equipment)
+            cur.execute(ddl_equipment_indexes)
+
+
+    logger.info("extended document schema ensured")
+
+    
+def insert_document(
+    document_id: str,
+    document_name: str,
+    bucket: str,
+    object_key: str,
+    etag: str,
+    domain: str
+) -> None:
+    q = """
+    INSERT INTO documents (
+        document_id, document_name, bucket, object_key, etag, domain, created_at, updated_at
+    ) VALUES (
+        %(document_id)s, %(document_name)s, %(bucket)s, %(object_key)s, %(etag)s, %(domain)s, NOW(), NOW()
+    )
+    ON CONFLICT (document_id) DO UPDATE SET
+        document_name = EXCLUDED.document_name,
+        bucket = EXCLUDED.bucket,
+        object_key = EXCLUDED.object_key,
+        etag = EXCLUDED.etag,
+        domain = EXCLUDED.domain,
+        updated_at = NOW();
+    """
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                q,
+                {
+                    "document_id": document_id,
+                    "document_name": document_name,
+                    "bucket": bucket,
+                    "object_key": object_key,
+                    "etag": etag,
+                    "domain": domain,
+                }
+            )
+    logger.info("Document metadata inserted/updated", extra={"document_id": document_id})

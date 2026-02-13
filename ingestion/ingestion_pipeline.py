@@ -6,10 +6,12 @@ from typing import Dict, Any, List
 from api.logger import get_logger
 from ingestion.loader_factory import load_document
 from ingestion.chunker import split_document
+from ingestion.equipment_linker import process_document_equipment
 from embeddings.hf_embeddings import embed_texts
 from vectorstore.qdrant_client import store_vectors
 from metadata.postgres_client import upsert_chunk_metadata, chunk_exists
-from ingestion.domain_classifier import infer_domain_with_llm
+from ingestion.domain_classifier import classify_document
+from metadata.postgres_client import insert_document
 from config import VECTOR_VERSION, CHUNK_MAX_WORDS
 
 from rag.section_title import get_section
@@ -32,26 +34,37 @@ def _is_real_section(section: str) -> bool:
 
 def ingest_document(file_path: str, metadata: Dict[str, Any]):
     pages = load_document(file_path)
+    logger.info(f"[Step 1] Loaded pages: {len(pages) if pages else 0} from file: {file_path}")
+
 
     total_pages = len(pages) if pages else 0
     metadata["total_pages"] = total_pages
+
+    full_text = "\n".join([p.get("text") or "" for p in pages])
+
+    domain = classify_document(full_text)
+    metadata["domain"] = domain
 
     bucket = metadata.get("bucket") or ""
     object_key = metadata.get("object_key") or metadata.get("document") or ""
     etag = metadata.get("etag") or ""
 
     metadata["document_id"] = _doc_id(bucket, object_key, etag)
+    # Store document-level metadata
+    insert_document(
+        document_id=metadata["document_id"],
+        document_name=metadata.get("document"),
+        bucket=bucket,
+        object_key=object_key,
+        etag=etag,
+        domain=domain,
+    )
+
     metadata["document_file_name"] = os.path.basename(
         metadata.get("document") or object_key or file_path
     )
 
-    try:
-        domain = infer_domain_with_llm("")
-    except Exception:
-        logger.exception("Domain detection failed, using fallback")
-        domain = "equipment_manual"
-
-    metadata["domain"] = domain
+  
 
     all_chunks: List[Dict[str, Any]] = []
     metadata_rows: List[Dict[str, Any]] = []
@@ -119,7 +132,7 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
                 "total_pages": metadata.get("total_pages"),
                 "page_number": page_no,
                 "chunk_length_chars": len(chunk_text_value),
-                "domain": domain,
+                "domain": domain,               # <-- already there
                 "section_title": section_title,
                 "vector_version": VECTOR_VERSION,
                 "chunk_text": chunk_text_value,
@@ -132,13 +145,45 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
         return {"status": "no_new_chunks", "document": metadata.get("document")}
 
     texts = [c["text"] for c in all_chunks]
-    embeddings = embed_texts(texts)
+    logger.info(f"[Step 2] Total chunks to embed: {len(texts)} for document: {metadata.get('document')}")
+
+    try:
+        embeddings = embed_texts(texts)
+        logger.info(f"[Step 2] Embeddings generated for {len(embeddings)} chunks")
+    except Exception as e:
+        logger.exception(f"[Step 2] Failed to generate embeddings: {e}")
+        embeddings = []
 
     for chunk, emb in zip(all_chunks, embeddings):
         chunk["embedding"] = emb
 
-    store_vectors(all_chunks)
+        # Log each chunk embedding info before storing
+    logger.info(f"[Step 3] Storing {len(all_chunks)} chunks into Qdrant")
+
+    for idx, chunk in enumerate(all_chunks):
+        chunk_text_preview = chunk["text"][:50].replace("\n", " ")
+        emb_len = len(chunk.get("embedding") or [])
+        logger.debug(f"Chunk {idx}: text_preview='{chunk_text_preview}...', embedding_length={emb_len}")
+
+    try:
+        store_vectors(all_chunks)
+        logger.info(f"[Step 3] Vectors stored successfully in Qdrant")
+    except Exception as e:
+        logger.exception(f"[Step 3] Failed to store vectors: {e}")
+
+    # Upsert metadata after storing vectors
     upsert_chunk_metadata(metadata_rows)
+    logger.info(f"[Step 3] Chunk metadata upserted for {len(metadata_rows)} chunks")
+    # Step 4️⃣ Equipment extraction + linking
+    try:
+        process_document_equipment(metadata.get("document_id"))
+        logger.info(
+            f"[Step 4] Equipment extraction completed for document_id={metadata.get('document_id')}"
+        )
+    except Exception as e:
+        logger.exception(
+            f"[Step 4] Equipment extraction failed for document_id={metadata.get('document_id')}: {e}"
+        )
 
     logger.info(
         "Ingestion completed",
