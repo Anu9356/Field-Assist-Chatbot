@@ -27,6 +27,7 @@ from metadata.postgres_client import (
     write_dead_letter,
     delete_document,
     delete_by_object_key,   # make sure this exists in postgres_client.py
+    init_extended_schema,       # ← NEW (appended to existing postgres_client.py)
 )
 
 from vectorstore.qdrant_client import (
@@ -84,10 +85,12 @@ def startup():
     ensure_nltk()
     init_metadata_table()
     init_event_tables()
+    init_extended_schema()   # ← ADD THIS LINE
     ensure_collection()
     ensure_bucket(MINIO_BUCKET)
     startup_logger.info("MinIO bucket ensured", extra={"bucket": MINIO_BUCKET})
     startup_logger.info("Startup initialization completed")
+
 
 
 @app.get("/health")
