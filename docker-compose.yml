@@ -35,13 +35,13 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: miniopass
       MINIO_NOTIFY_WEBHOOK_ENABLE_ingest: "on"
-      MINIO_NOTIFY_WEBHOOK_ENDPOINT_ingest: "http://fastapi:8000/ingest/minio-event"
+      MINIO_NOTIFY_WEBHOOK_ENDPOINT_ingest: "http://host.docker.internal:8000/ingest/minio-event"
       MINIO_NOTIFY_WEBHOOK_AUTH_TOKEN_ingest: "minio-secret"
     ports:
       - "9000:9000"
       - "9001:9001"
     volumes:
-      - ./minio_data:/data
+      - minio_data:/data
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 30s
@@ -69,27 +69,27 @@ services:
       echo "MinIO bootstrap completed";
 
 
-  fastapi:
-    build: .
-    env_file:
-      - .env
-    environment:
-      - HF_HOME=/tmp/hf
-      - TRANSFORMERS_CACHE=/tmp/hf/transformers
-      - SENTENCE_TRANSFORMERS_HOME=/tmp/hf/sentence_transformers
-      - TORCH_HOME=/tmp/hf/torch
-    volumes:
-      - hf_cache:/app/.cache
-    depends_on:
-      postgres:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-      qdrant:
-        condition: service_started
-    ports:
-      - "8000:8000"
-    restart: unless-stopped
+  # fastapi:
+  #   build: .
+  #   env_file:
+  #     - .env
+  #   environment:
+  #     - HF_HOME=/tmp/hf
+  #     - TRANSFORMERS_CACHE=/tmp/hf/transformers
+  #     - SENTENCE_TRANSFORMERS_HOME=/tmp/hf/sentence_transformers
+  #     - TORCH_HOME=/tmp/hf/torch
+  #   volumes:
+  #     - hf_cache:/app/.cache
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #     minio:
+  #       condition: service_healthy
+  #     qdrant:
+  #       condition: service_started
+  #   ports:
+  #     - "8000:8000"
+  #   restart: unless-stopped
 
   pgadmin:
     image: dpage/pgadmin4:latest
