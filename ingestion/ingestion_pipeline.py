@@ -2,7 +2,7 @@
 import hashlib
 import os
 from typing import Dict, Any, List
-
+from ingestion.relationship_builder import build_relationships_for_document
 from api.logger import get_logger
 from ingestion.loader_factory import load_document
 from ingestion.chunker import split_document
@@ -183,6 +183,16 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
     except Exception as e:
         logger.exception(
             f"[Step 4] Equipment extraction failed for document_id={metadata.get('document_id')}: {e}"
+        )
+    # Step 5️⃣ Build document relationships
+    try:
+        build_relationships_for_document(metadata.get("document_id"))
+        logger.info(
+            f"[Step 5] Relationship building completed for document_id={metadata.get('document_id')}"
+        )
+    except Exception as e:
+        logger.exception(
+            f"[Step 5] Relationship building failed for document_id={metadata.get('document_id')}: {e}"
         )
 
     logger.info(

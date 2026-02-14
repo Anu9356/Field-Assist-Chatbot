@@ -2,7 +2,7 @@
 import os
 import json
 from typing import Any, Dict, List, Optional
-
+from typing import List
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
@@ -334,6 +334,21 @@ def init_extended_schema():
         CREATE INDEX IF NOT EXISTS idx_document_equipment_eq
             ON document_equipment(equipment_id);
     """
+    ddl_document_relationships = """
+        CREATE TABLE IF NOT EXISTS document_relationships (
+            id SERIAL PRIMARY KEY,
+            source_document_id TEXT NOT NULL,
+            target_document_id TEXT NOT NULL,
+            relationship_type TEXT NOT NULL,
+            equipment_id INT NOT NULL,
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            UNIQUE(source_document_id, target_document_id, relationship_type, equipment_id),
+            FOREIGN KEY (source_document_id) REFERENCES documents(document_id) ON DELETE CASCADE,
+            FOREIGN KEY (target_document_id) REFERENCES documents(document_id) ON DELETE CASCADE,
+            FOREIGN KEY (equipment_id) REFERENCES equipment(equipment_id) ON DELETE CASCADE
+        );
+    """
+
 
 
     with _conn() as conn:
@@ -343,7 +358,7 @@ def init_extended_schema():
             cur.execute(ddl_equipment)
             cur.execute(ddl_document_equipment)
             cur.execute(ddl_equipment_indexes)
-
+            cur.execute(ddl_document_relationships)
 
     logger.info("extended document schema ensured")
 
@@ -385,3 +400,36 @@ def insert_document(
                 }
             )
     logger.info("Document metadata inserted/updated", extra={"document_id": document_id})
+
+
+
+def fetch_related_document_ids(document_ids: List[str]) -> List[str]:
+    """
+    Fetch documents related via relationship graph.
+    Treated as bidirectional graph.
+    """
+
+    if not document_ids:
+        return []
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+
+            cur.execute(
+                """
+                SELECT DISTINCT
+                    CASE
+                        WHEN source_document_id = ANY(%s)
+                        THEN target_document_id
+                        ELSE source_document_id
+                    END AS related_document_id
+                FROM document_relationships
+                WHERE source_document_id = ANY(%s)
+                   OR target_document_id = ANY(%s);
+                """,
+                (document_ids, document_ids, document_ids)
+            )
+
+            rows = cur.fetchall()
+
+    return [r[0] for r in rows if r[0] not in document_ids]
