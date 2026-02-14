@@ -4,6 +4,10 @@ import re
 from typing import List, Dict
 from metadata.postgres_client import _conn
 from api.logger import get_logger
+from typing import Optional
+
+
+
 
 logger = get_logger("equipment.linker")
 
@@ -71,10 +75,16 @@ TEXT:
 
     except Exception as e:
         logger.error(
-            "LLM equipment extraction failed",
+            "LLM equipment extraction failed, using regex fallback",
             extra={"error": str(e)}
         )
-        return []
+
+        # Regex fallback for industrial equipment patterns
+        pattern = r'\b[A-Z]{2,}-?\d+[A-Z0-9-]*\b'
+        matches = re.findall(pattern, text.upper())
+
+        return list(set(matches))
+
 
 # -------------------------------
 # 2️⃣ Store equipment in DB
