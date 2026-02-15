@@ -111,6 +111,8 @@ def rerank(
     start = time.perf_counter()
     try:
         scores = reranker.predict(pairs, batch_size=batch_size, show_progress_bar=show_progress_bar)
+        for s, c in zip(scores, kept_chunks):
+          logger.info(f"RERANK SCORE: {float(s):.4f}")
 
         scored = list(zip([float(s) for s in scores], kept_chunks))
         scored.sort(key=lambda x: x[0], reverse=True)
