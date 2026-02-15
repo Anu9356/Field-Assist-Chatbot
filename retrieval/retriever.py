@@ -34,49 +34,6 @@ def _diversify_by_document(candidates: List[Dict[str, Any]], max_per_document: i
 
     return out
 
-def _expand_via_relationship_graph(
-    base_candidates: List[Dict[str, Any]],
-    graph_depth: int = 1,
-    graph_limit: int = 20,
-) -> List[str]:
-    """
-    Given initial retrieved candidates, expand via document_relationships
-    and return additional document_ids to search in vector DB.
-    """
-
-    base_doc_ids = {
-        (c.get("payload") or {}).get("document_id")
-        for c in base_candidates
-        if (c.get("payload") or {}).get("document_id")
-    }
-
-    if not base_doc_ids:
-        return []
-
-    expanded_doc_ids = set()
-
-    with _conn() as conn:
-        with conn.cursor() as cur:
-
-            cur.execute(
-                """
-                SELECT DISTINCT target_document_id
-                FROM document_relationships
-                WHERE source_document_id = ANY(%s)
-                LIMIT %s;
-                """,
-                (list(base_doc_ids), graph_limit),
-            )
-
-            rows = cur.fetchall()
-            for row in rows:
-                expanded_doc_ids.add(row[0])
-
-    # Remove already retrieved docs
-    expanded_doc_ids -= base_doc_ids
-
-    return list(expanded_doc_ids)
-
 def hybrid_retrieve(
     query: str,
     limit: int = DEFAULT_RETRIEVAL_LIMIT,
@@ -85,10 +42,7 @@ def hybrid_retrieve(
     with_vectors: bool = False,
     query_filter: Optional[Dict] = None,
     diversify_by_document: bool = True,
-    max_per_document: int = 6,
-    enable_graph_expansion: bool = False,
-
-    graph_limit: int = 20,             
+    max_per_document: int = 6,           
 ) -> List[Dict[str, Any]]:
 
     if not query or not query.strip():
@@ -145,50 +99,7 @@ def hybrid_retrieve(
                 # --------------------------------------------------
         # 🔥 Relationship Graph Expansion
         # --------------------------------------------------
-        if enable_graph_expansion and candidates:
-            logger.info("Graph expansion enabled")
-
-            expanded_doc_ids = _expand_via_relationship_graph(
-                base_candidates=candidates,
-                graph_limit=graph_limit,
-            )
-
-            if expanded_doc_ids:
-                logger.info(
-                    f"Graph expansion found {len(expanded_doc_ids)} related documents"
-                )
-
-                # Retrieve chunks from related documents
-                graph_results = qdrant_client.search(
-                    collection_name=QDRANT_COLLECTION,
-                    query_vector=query_vector,
-                    limit=limit,
-                    with_payload=with_payload,
-                    with_vectors=with_vectors,
-                    query_filter={
-                        "must": [
-                            {
-                                "key": "document_id",
-                                "match": {"any": expanded_doc_ids},
-                            }
-                        ]
-                    },
-                    score_threshold=score_threshold,
-                )
-
-                for hit in graph_results:
-                    payload = hit.payload or {}
-                    ch = (payload.get("content_hash") or "").strip()
-
-                    candidates.append({
-                        "content_hash": ch,
-                        "score": round(float(hit.score), 4),
-                        "text": (payload.get("text") or "").strip(),
-                        "payload": payload,
-                        "metadata": payload,
-                        "from_graph": True,   # 🔥 Mark graph sourced
-                    })
-                # --------------------------------------------------
+        
         # 🔥 Deduplicate after merge
         # --------------------------------------------------
         unique = {}
