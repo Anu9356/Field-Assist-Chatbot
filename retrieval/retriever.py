@@ -9,9 +9,8 @@ from config import QDRANT_COLLECTION
 
 logger = get_logger("retrieval.retriever")
 
-DEFAULT_SCORE_THRESHOLD = 0.10   
-DEFAULT_RETRIEVAL_LIMIT = 40    
-
+DEFAULT_SCORE_THRESHOLD = 0.10
+DEFAULT_RETRIEVAL_LIMIT = 40
 
 
 def _diversify_by_document(candidates: List[Dict[str, Any]], max_per_document: int) -> List[Dict[str, Any]]:
@@ -23,7 +22,7 @@ def _diversify_by_document(candidates: List[Dict[str, Any]], max_per_document: i
 
     for c in candidates:
         payload = c.get("payload") or {}
-        doc_id = (payload.get("document_id") or payload.get("document") or payload.get("document_name") or "unknown").strip()
+        doc_id = (payload.get("object_key") or payload.get("doc_key") or payload.get("document_name") or "unknown").strip()
         counts.setdefault(doc_id, 0)
 
         if counts[doc_id] >= max_per_document:
@@ -43,32 +42,28 @@ def hybrid_retrieve(
     with_vectors: bool = False,
     query_filter: Optional[Dict] = None,
     diversify_by_document: bool = True,
-    max_per_document: int = 4,
+    max_per_document: int = 6,
 ) -> List[Dict[str, Any]]:
     if not query or not query.strip():
         logger.warning("Empty query passed to hybrid_retrieve, returning []")
         return []
 
     start_total = time.perf_counter()
-    log_extra = {
-        "query_length": len(query),
-        "query_preview": query[:100] + "..." if len(query) > 100 else query,
-        "limit": limit,
-        "score_threshold": score_threshold,
-    }
+    q = query.strip()
 
+    log_extra = {"query_len": len(q), "limit": limit, "score_threshold": score_threshold}
     logger.info("Starting dense retrieval", extra=log_extra)
 
     try:
-        embed_start = time.perf_counter()
-        query_vector = embed_query(query.strip())
-        log_extra["embed_time_s"] = round(time.perf_counter() - embed_start, 3)
+        t0 = time.perf_counter()
+        query_vector = embed_query(q)
+        embed_s = time.perf_counter() - t0
 
-        if not query_vector or len(query_vector) < 100:
-            logger.error("Query embedding returned invalid vector", extra=log_extra)
+        if not query_vector or len(query_vector) < 64:
+            logger.error("Query embedding invalid", extra={"embed_len": len(query_vector or [])})
             return []
 
-        search_start = time.perf_counter()
+        t1 = time.perf_counter()
         results = qdrant_client.search(
             collection_name=QDRANT_COLLECTION,
             query_vector=query_vector,
@@ -78,37 +73,43 @@ def hybrid_retrieve(
             query_filter=query_filter,
             score_threshold=score_threshold,
         )
-        log_extra["search_time_s"] = round(time.perf_counter() - search_start, 3)
-        log_extra["raw_results_count"] = len(results)
+        search_s = time.perf_counter() - t1
 
         candidates: List[Dict[str, Any]] = []
         for hit in results:
             payload = hit.payload or {}
             ch = (payload.get("content_hash") or "").strip()
-            candidates.append({
-                "content_hash": ch,
-                "score": round(float(hit.score), 4),
-                "text": (payload.get("text") or "").strip(),
-                "payload": payload,
-                "metadata": payload,
-            })
+            txt = (payload.get("text") or "").strip()
+            if not ch:
+                continue
 
-        candidates = [c for c in candidates if c["content_hash"]]
+            candidates.append(
+                {
+                    "content_hash": ch,
+                    "vector_score": round(float(hit.score), 6),
+                    "text": txt,
+                    "payload": payload,
+                    "metadata": payload,
+                }
+            )
 
+        # Diversify by document (good for large manuals)
         if diversify_by_document:
             candidates = _diversify_by_document(candidates, max_per_document=max_per_document)
 
-        total_duration = time.perf_counter() - start_total
         logger.info(
-            "Dense retrieval completed | candidates=%d | time=%.3fs",
-            len(candidates),
-            total_duration,
-            extra={**log_extra, "total_time_s": round(total_duration, 3)},
+            "Dense retrieval completed",
+            extra={
+                **log_extra,
+                "embed_s": round(embed_s, 3),
+                "search_s": round(search_s, 3),
+                "returned": len(candidates),
+                "total_s": round(time.perf_counter() - start_total, 3),
+            },
         )
 
         return candidates
 
     except Exception:
-        total_duration = time.perf_counter() - start_total
-        logger.error("Retrieval failed", exc_info=True, extra={**log_extra, "total_time_s": round(total_duration, 3)})
+        logger.exception("Retrieval failed", extra=log_extra)
         return []

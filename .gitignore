@@ -11,3 +11,5 @@ pgadmin/*
 
 # But keep server configuration
 !pgadmin/servers.json
+minio_data/
+tests/

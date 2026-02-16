@@ -74,11 +74,11 @@ services:
     env_file:
       - .env
     environment:
-      - HF_HOME=/tmp/hf
-      - TRANSFORMERS_CACHE=/tmp/hf/transformers
-      - SENTENCE_TRANSFORMERS_HOME=/tmp/hf/sentence_transformers
-      - TORCH_HOME=/tmp/hf/torch
+      - HF_HOME=/app/.cache/hf
+      - SENTENCE_TRANSFORMERS_HOME=/app/.cache/hf/sentence_transformers
+      - TORCH_HOME=/app/.cache/hf/torch
     volumes:
+      - ./:/app
       - hf_cache:/app/.cache
     depends_on:
       postgres:

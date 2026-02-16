@@ -261,6 +261,7 @@ def process_minio_event(payload):
             startup_logger.error("Dead-lettered MinIO event", extra={"event_id": event_id})
 
 
+
 @app.post("/query")
 def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return full response when true")):
     full = rag_answer(req.query)
@@ -268,23 +269,16 @@ def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return 
     if debug:
         return full
 
+    # debug=false: compact but still includes clickable citations + time
     return {
         "answer": full.get("answer"),
         "confidence_score": full.get("confidence_score"),
         "confidence_label": full.get("confidence_label"),
         "confidence_reason": full.get("confidence_reason"),
-        "sources": [
-            {
-                "doc_name": s.get("doc_name"),
-                "page_number": s.get("page_number"),
-                "section": s.get("section"),
-            }
-            for s in (full.get("sources") or [])[:3]
-        ],
+        "citations": (full.get("citations") or [])[:3],   # ✅ clickable file_url
         "highlighted_pdf_url": full.get("highlighted_pdf_url"),
-        "time_taken_seconds": full.get("metadata", {}).get("duration_seconds"),
+        "time_taken_seconds": (full.get("timing") or {}).get("total_s"),
     }
-
 
 @app.post("/admin/reindex")
 def admin_reindex(prefix: Optional[str] = None, limit: Optional[int] = None):

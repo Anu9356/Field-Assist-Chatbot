@@ -17,6 +17,8 @@ minio==7.2.7
 # Text extraction
 # ------------------------
 pymupdf
+paddlepaddle
+paddleocr
 pytesseract
 pdfplumber==0.11.4
 unstructured[all-docs]==0.15.0

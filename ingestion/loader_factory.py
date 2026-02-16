@@ -73,11 +73,18 @@ def load_document(
         pages = load_pdf(
             str(path),
             extract_tables=_env_bool("PDF_EXTRACT_TABLES", "true"),
+            table_settings=None,
             max_pages=None,
             ocr_fallback=_env_bool("PDF_OCR_FALLBACK", "true"),
             ocr_min_text_chars=_env_int("PDF_OCR_MIN_TEXT_CHARS", 120),
             ocr_dpi=_env_int("PDF_OCR_DPI", 200),
-        )
+
+            # ✅ important toggles
+            ocr_only_if_images=_env_bool("PDF_OCR_ONLY_IF_IMAGES", "true"),
+            ocr_if_table_extraction_fails=_env_bool("PDF_OCR_IF_TABLE_FAILS", "false"),
+            ocr_if_no_tables_found=_env_bool("PDF_OCR_IF_NO_TABLES", "false"),
+            )
+
 
     elif ext in {".png", ".jpg", ".jpeg"}:
         from ingestion.image_loader import load_image
