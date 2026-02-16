@@ -3,7 +3,10 @@
 import os
 import re
 import time
-from typing import Dict, Any, List
+
+from typing import List, Dict
+# from transformers import pipeline
+from typing import Dict, Any, List, Optional
 
 from api.logger import get_logger
 
@@ -63,6 +66,8 @@ HIGHLIGHT_URL_EXPIRY = int(os.getenv("HIGHLIGHT_URL_EXPIRY_SECONDS", "3600"))
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
 
+
+
 # --------------------------------------------------
 # Helpers
 # --------------------------------------------------
@@ -77,6 +82,11 @@ def _bucket_matches(bucket: Optional[str]) -> bool:
 
 def _has_any_citations(answer: str) -> bool:
     return bool(re.search(r"\[\d+\]", answer or ""))
+
+
+# rag/rag_chain.py
+
+
 
 
 # --------------------------------------------------
@@ -142,34 +152,34 @@ def _heuristic_confidence(answer: str, sources: List[Dict[str, Any]]) -> float:
 # Highlight PDF
 # --------------------------------------------------
 
-def _try_make_highlighted_pdf_for_top_source(sources: List[dict]) -> Optional[str]:
-    if not sources:
-        return None
+# def _try_make_highlighted_pdf_for_top_source(sources: List[dict]) -> Optional[str]:
+#     if not sources:
+#         return None
 
-    top = sources[0]
-    bucket = top.get("bucket")
-    object_key = top.get("object_key")
-    page_number = top.get("page_number")
+#     top = sources[0]
+#     bucket = top.get("bucket")
+#     object_key = top.get("object_key")
+#     page_number = top.get("page_number")
 
-    if not bucket or not object_key or not page_number:
-        return None
+#     if not bucket or not object_key or not page_number:
+#         return None
 
-    if not _bucket_matches(bucket):
-        return None
+#     if not _bucket_matches(bucket):
+#         return None
 
-    try:
-        local_pdf = download_object(bucket, object_key)
-        chunk_text = top.get("preview_text") or ""
-        out_pdf, hits = highlight_pdf_page(local_pdf, int(page_number), chunk_text)
+#     try:
+#         local_pdf = download_object(bucket, object_key)
+#         chunk_text = top.get("preview_text") or ""
+#         out_pdf, hits = highlight_pdf_page(local_pdf, int(page_number), chunk_text)
 
-        if hits <= 0:
-            return None
+#         if hits <= 0:
+#             return None
 
-        safe_name = os.path.basename(object_key).replace(" ", "_")
-        highlight_key = f"{HIGHLIGHT_PREFIX}{safe_name}.highlighted.p{page_number}.pdf"
+#         safe_name = os.path.basename(object_key).replace(" ", "_")
+#         highlight_key = f"{HIGHLIGHT_PREFIX}{safe_name}.highlighted.p{page_number}.pdf"
 
-        upload_file(bucket, highlight_key, out_pdf, content_type="application/pdf")
-        return presigned_get_url(bucket, highlight_key, expiry_seconds=HIGHLIGHT_URL_EXPIRY)
+#         upload_file(bucket, highlight_key, out_pdf, content_type="application/pdf")
+#         return presigned_get_url(bucket, highlight_key, expiry_seconds=HIGHLIGHT_URL_EXPIRY)
 
 def _label_from_score(score: float) -> str:
     try:
@@ -512,7 +522,9 @@ def rag_answer(query: str) -> Dict[str, Any]:
 
         metadata_list = fetch_metadata_by_hashes(content_hashes)
         metadata_map = {m["content_hash"]: m for m in metadata_list}
+        
 
+        
         # --------------------------------------------
         # 6️⃣ Build Context
         # --------------------------------------------
@@ -608,7 +620,7 @@ def _empty_response(message: str) -> Dict[str, Any]:
         # 9️⃣ Confidence + Highlight
         # --------------------------------------------
         confidence_score = _heuristic_confidence(answer_clean, sources)
-        highlighted_url = _try_make_highlighted_pdf_for_top_source(sources)
+        # highlighted_url = _try_make_highlighted_pdf_for_top_source(sources)
 
         total_duration = time.perf_counter() - start_total
 
@@ -616,7 +628,7 @@ def _empty_response(message: str) -> Dict[str, Any]:
             "answer": answer_clean,
             "confidence_score": confidence_score,
             "sources": sources,
-            "highlighted_pdf_url": highlighted_url,
+            # "highlighted_pdf_url": highlighted_url,
             "metadata": {
                 "status": "success",
                 "retrieved": len(candidates),
