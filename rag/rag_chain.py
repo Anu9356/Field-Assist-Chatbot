@@ -6,7 +6,8 @@ from typing import Dict, Any, List
 from api.logger import get_logger
 
 # LLM (your grok client)
-from llm.grok_client import ask_grok
+from llm.grok_client import ask_grok, ask_grok_json
+
 
 # Retrieval + reranker (your files)
 from retrieval.retriever import hybrid_retrieve
@@ -30,6 +31,128 @@ from rag.query_intent import (
 from rag.citation_formatter import format_citations_frontend
 
 logger = get_logger("rag.chain")
+def _label_from_score(score: float) -> str:
+    try:
+        s = float(score)
+    except Exception:
+        return "LOW"
+    if s >= 0.80:
+        return "HIGH"
+    if s >= 0.50:
+        return "MEDIUM"
+    return "LOW"
+
+
+def _chunk_meta_brief(c: Dict[str, Any]) -> Dict[str, Any]:
+    payload = c.get("payload") or c.get("metadata") or {}
+    return {
+        "rerank_score": c.get("rerank_score"),
+        "vector_score": c.get("vector_score"),
+        "doc": payload.get("object_key") or payload.get("doc_key") or payload.get("document_name"),
+        "page": payload.get("page_number"),
+        "section": payload.get("section_title"),
+    }
+
+
+def _llm_confidence_using_scores(
+    query: str,
+    context: str,
+    answer: str,
+    top_chunks: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    LLM generates confidence using:
+    - evidence support from CONTEXT
+    - retrieval signals (rerank_score, vector_score) as hints only
+    """
+    ans = (answer or "").strip()
+
+    # Hard rule: "insufficient" must be low
+    if ans == "Insufficient information in the available documents.":
+        return {
+            "confidence_score": 0.10,
+            "confidence_label": "LOW",
+            "confidence_reason": "Answer not explicitly supported by retrieved context.",
+            "evidence_refs": [],
+        }
+
+    # Build a compact evidence summary from reranker/retriever signals
+    briefs = []
+    for i, c in enumerate(top_chunks or [], start=1):
+        b = _chunk_meta_brief(c)
+        briefs.append(
+            {
+                "ref": f"[{i}]",
+                "rerank_score": b["rerank_score"],
+                "vector_score": b["vector_score"],
+                "doc": b["doc"],
+                "page": b["page"],
+                "section": b["section"],
+            }
+        )
+
+    prompt = f"""
+Return ONLY a valid JSON object.
+
+You are evaluating confidence that ANSWER is supported by CONTEXT.
+Use ONLY CONTEXT to judge factual support.
+You may use retrieval scores ONLY as weak hints (they never override missing evidence).
+
+Rules:
+- If ANSWER contains anything not clearly supported by CONTEXT -> reduce confidence.
+- HIGH only if answer is directly and unambiguously supported.
+- MEDIUM if partially supported or some ambiguity.
+- LOW if weak/no support.
+- confidence_score must be in [0.0, 1.0]
+- confidence_label must be one of: LOW, MEDIUM, HIGH
+- evidence_refs must be a list of context refs that support the answer, e.g. ["[1]", "[3]"]
+- confidence_reason: one short sentence (<= 20 words)
+
+QUESTION:
+{query}
+
+ANSWER:
+{ans}
+
+CONTEXT:
+{context}
+
+RETRIEVAL_HINTS (do not treat as evidence):
+{briefs}
+
+Return JSON with keys:
+confidence_score, confidence_label, confidence_reason, evidence_refs
+""".strip()
+
+    try:
+        obj = ask_grok_json(prompt=prompt, temperature=0.0, max_tokens=220)
+
+        score = float(obj.get("confidence_score", 0.0))
+        score = max(0.0, min(1.0, score))
+
+        label = (obj.get("confidence_label") or _label_from_score(score)).strip().upper()
+        if label not in ("LOW", "MEDIUM", "HIGH"):
+            label = _label_from_score(score)
+
+        reason = (obj.get("confidence_reason") or "").strip()[:240]
+        refs = obj.get("evidence_refs") or []
+        if not isinstance(refs, list):
+            refs = []
+
+        return {
+            "confidence_score": round(score, 2),
+            "confidence_label": label,
+            "confidence_reason": reason or "Confidence based on evidence support in retrieved context.",
+            "evidence_refs": refs[:6],
+        }
+    except Exception:
+        # If JSON mode fails, fail-safe low-medium (don’t lie)
+        return {
+            "confidence_score": 0.45,
+            "confidence_label": "MEDIUM",
+            "confidence_reason": "Confidence evaluation failed; returning conservative estimate.",
+            "evidence_refs": [],
+        }
 
 
 def _llm(prompt: str, temperature: float = 0.2, max_tokens: int = 512) -> str:
@@ -105,13 +228,16 @@ def rag_answer(query: str, top_k: int = 6, debug: bool = False) -> Dict[str, Any
     # 5) citations for UI (presigned URLs)
     citations = format_citations_frontend(top_chunks)
 
+    conf = _llm_confidence_using_scores(q, context, answer_text, top_chunks)
+
     out: Dict[str, Any] = {
         "answer": (answer_text or "").strip(),
         "citations": citations,
-        "sources": citations,  # kept for backward compatibility
-        "confidence_score": 0.75,          # placeholder (keep your confidence module later if needed)
-        "confidence_label": "MEDIUM",
-        "confidence_reason": "Based on retrieved context and reranked evidence.",
+        "sources": citations,  # backward compatibility
+        "confidence_score": conf["confidence_score"],
+        "confidence_label": conf["confidence_label"],
+        "confidence_reason": conf["confidence_reason"],
+        "evidence_refs": conf.get("evidence_refs", []),
         "timing": {
             "total_s": round(time.perf_counter() - start_total, 3),
             "stages": {"retrieval_s": t_retrieval, "answer_s": t_answer},
@@ -120,6 +246,7 @@ def rag_answer(query: str, top_k: int = 6, debug: bool = False) -> Dict[str, Any
             "intent": {"intent": intent, "reason": intent_result.reason},
         },
     }
+
 
     if debug:
         out["context"] = context
