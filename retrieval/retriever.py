@@ -42,7 +42,7 @@ def hybrid_retrieve(
     with_vectors: bool = False,
     query_filter: Optional[Dict] = None,
     diversify_by_document: bool = True,
-    max_per_document: int = 6,           
+    max_per_document: int = 2,           
 ) -> List[Dict[str, Any]]:
 
     if not query or not query.strip():

@@ -571,3 +571,25 @@ def fetch_related_document_ids(document_ids: List[str]) -> List[str]:
             rows = cur.fetchall()
 
     return [r[0] for r in rows if r[0] not in document_ids]
+
+
+def fetch_domains_by_document_ids(document_ids: List[str]) -> Dict[str, str]:
+    """
+    Returns mapping: document_id -> domain
+    """
+    if not document_ids:
+        return {}
+
+    query = """
+        SELECT document_id, domain
+        FROM documents
+        WHERE document_id = ANY(%s)
+    """
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(query, (document_ids,))
+            rows = cur.fetchall()
+
+    return {row[0]: row[1] for row in rows}
+

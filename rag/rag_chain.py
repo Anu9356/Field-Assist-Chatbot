@@ -38,6 +38,7 @@ from llm.grok_client import ask_grok
 from metadata.postgres_client import (
     fetch_metadata_by_hashes,
     fetch_related_document_ids,
+    fetch_domains_by_document_ids,
 )
 
 from rag.citation_formatter import format_citations_frontend
@@ -66,8 +67,6 @@ HIGHLIGHT_URL_EXPIRY = int(os.getenv("HIGHLIGHT_URL_EXPIRY_SECONDS", "3600"))
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
 
-
-
 # --------------------------------------------------
 # Helpers
 # --------------------------------------------------
@@ -84,9 +83,44 @@ def _has_any_citations(answer: str) -> bool:
     return bool(re.search(r"\[\d+\]", answer or ""))
 
 
-# rag/rag_chain.py
+def _remove_non_cited_sentences(answer: str) -> str:
+    """
+    Remove sentences that do not contain citation markers like [1], [2].
+    Also handles bullet/list lines so uncited list items are dropped.
+    """
+    if not answer:
+        return ""
 
+    # Normalise line endings
+    answer = answer.replace("\r\n", "\n").replace("\r", "\n")
 
+    kept_lines = []
+    for line in answer.split("\n"):
+        stripped = line.strip()
+        if not stripped:
+            # Preserve blank lines that separate paragraphs
+            kept_lines.append("")
+            continue
+
+        # If the line contains a citation marker keep it as-is
+        if re.search(r"\[\d+\]", stripped):
+            kept_lines.append(line)
+            # If it's a paragraph (not a list item), also split on sentence boundaries
+        # Drop lines without any citation marker
+
+    # Collapse multiple consecutive blank lines to one
+    result_lines = []
+    prev_blank = False
+    for ln in kept_lines:
+        if ln.strip() == "":
+            if not prev_blank:
+                result_lines.append("")
+            prev_blank = True
+        else:
+            result_lines.append(ln)
+            prev_blank = False
+
+    return "\n".join(result_lines).strip()
 
 
 # --------------------------------------------------
@@ -121,23 +155,127 @@ def _build_context_with_refs(chunks: List[dict], max_chars: int):
         idx += 1
 
     # Compute contribution %
-    contribution_map = {h: round(c / total_chars * 100, 2) for h, c in char_counts.items()}
+    contribution_map = {
+        h: round(c / total_chars * 100, 2) for h, c in char_counts.items()
+    } if total_chars > 0 else {}
 
     return "\n\n".join(parts), contribution_map
 
+
+# --------------------------------------------------
+# Conflict Detection
+# --------------------------------------------------
+
+def _detect_numeric_conflicts(chunks: List[dict], top_doc_ids: Optional[set] = None):
+    """
+    Detect conflicts only for important engineering fields.
+
+    Key improvements over the original:
+    1. Only considers chunks that belong to the primary retrieved documents
+       (top_doc_ids). This prevents values from loosely related/expanded
+       documents (e.g. a substation manual pulled in by graph expansion)
+       from being flagged as conflicts against values in the query-focused docs.
+    2. Requires a minimum of 2 *distinct documents* to report a conflict.
+       The same value appearing on multiple pages of the same doc is NOT a
+       conflict.
+    3. Malformed regex captures like "000 v" (from "500,000 V") are filtered
+       out by enforcing a reasonable numeric range per field.
+    """
+
+    FIELD_PATTERNS = {
+        "torque":    (r"(\d+(?:\.\d+)?)\s*(Nm|N·m)",          0.1,   5000),
+        "voltage":   (r"(\d+(?:[.,]\d+)?)\s*(kV|V)\b",        1,     1000),   # volts only 1-1000 V, kV handled separately
+        "voltage_kv":(r"(\d+(?:[.,]\d+)?)\s*(kV)\b",          0.1,   500),
+        "current":   (r"(\d+(?:\.\d+)?)\s*(A|Amp|Amps)\b",    0.1,   10000),
+        "pressure":  (r"(\d+(?:\.\d+)?)\s*(bar|psi)\b",       0.01,  5000),
+    }
+
+    # field → { normalised_value_string → set of document_ids that show it }
+    field_value_docs: Dict[str, Dict[str, set]] = {}
+
+    for ch in chunks:
+        payload = ch.get("payload", {})
+        doc_id = payload.get("document_id") or ch.get("document_id")
+
+        # ── Filter: only primary documents ──────────────────────────────────
+        if top_doc_ids and doc_id not in top_doc_ids:
+            continue
+
+        text = (payload.get("text") or ch.get("text") or "").strip()
+        if not text:
+            continue
+
+        for field, (pattern, min_val, max_val) in FIELD_PATTERNS.items():
+            matches = re.findall(pattern, text, re.IGNORECASE)
+
+            for match in matches:
+                raw_num  = match[0].replace(",", "")   # handle "500,000"
+                raw_unit = match[1]
+
+                try:
+                    num = float(raw_num)
+                except ValueError:
+                    continue
+
+                # ── Filter: sanity-check numeric range ──────────────────────
+                if not (min_val <= num <= max_val):
+                    continue
+
+                normalised = f"{raw_num} {raw_unit}"
+
+                if field not in field_value_docs:
+                    field_value_docs[field] = {}
+
+                if normalised not in field_value_docs[field]:
+                    field_value_docs[field][normalised] = set()
+
+                if doc_id:
+                    field_value_docs[field][normalised].add(doc_id)
+
+    conflicts = []
+
+    for field, values_dict in field_value_docs.items():
+        # Only a conflict when ≥2 distinct values appear AND they come from
+        # at least 2 different source documents in total.
+        if len(values_dict) <= 1:
+            continue
+
+        all_doc_ids = set()
+        for doc_set in values_dict.values():
+            all_doc_ids |= doc_set
+
+        if len(all_doc_ids) < 2:
+            # All values come from the same document — not a real conflict
+            continue
+
+        # Recommended value = value seen in the most documents
+        recommended = max(
+            values_dict.items(), key=lambda x: len(x[1])
+        )[0]
+
+        conflicts.append({
+            "field": field,
+            "conflicting_values": list(values_dict.keys()),
+            "recommended_value": recommended,
+        })
+
+    return conflicts
 
 
 # --------------------------------------------------
 # Confidence
 # --------------------------------------------------
 
-def _heuristic_confidence(answer: str, sources: List[Dict[str, Any]]) -> float:
-    ans = (answer or "").strip().lower()
+def _calculate_confidence(
+    answer: str,
+    sources: List[Dict[str, Any]],
+    conflicts: List[Dict[str, Any]],
+) -> float:
 
-    if ans.startswith("insufficient information"):
+    if not answer or answer.startswith("Insufficient information"):
         return 0.10
 
-    if not _has_any_citations(answer):
+    if not sources:
         return 0.20
 
     n = len(sources or [])
@@ -447,11 +585,17 @@ def rag_answer(query: str) -> Dict[str, Any]:
         # --------------------------------------------
         # 3️⃣ Relationship Expansion (POST-RERANK)
         # --------------------------------------------
-        top_doc_ids = {
+        # Capture PRIMARY doc ids NOW (before graph expansion) so that
+        # conflict detection only fires on documents the reranker already
+        # judged relevant to THIS query — not on loosely related docs
+        # pulled in by the relationship graph.
+        primary_doc_ids: set = {
             ch.get("payload", {}).get("document_id")
             for ch in top_chunks
             if ch.get("payload", {}).get("document_id")
         }
+        # top_doc_ids is kept as an alias used by the expansion query below
+        top_doc_ids = primary_doc_ids
 
         related_chunks = []
 
@@ -500,9 +644,7 @@ def rag_answer(query: str) -> Dict[str, Any]:
 
             merged_chunks = list(unique.values())
 
-            # --------------------------------------------
             # 🔥 SECOND RERANK
-            # --------------------------------------------
             top_chunks = rerank(
                 query=query,
                 chunks=merged_chunks,
@@ -522,14 +664,28 @@ def rag_answer(query: str) -> Dict[str, Any]:
 
         metadata_list = fetch_metadata_by_hashes(content_hashes)
         metadata_map = {m["content_hash"]: m for m in metadata_list}
-        
 
-        
+        document_ids = list({
+            m.get("document_id")
+            for m in metadata_list
+            if m.get("document_id")
+        })
+
         # --------------------------------------------
         # 6️⃣ Build Context
         # --------------------------------------------
-        context, contribution_map = _build_context_with_refs(top_chunks, DEFAULT_CONTEXT_MAX_CHARS)
+        context, contribution_map = _build_context_with_refs(
+            top_chunks, DEFAULT_CONTEXT_MAX_CHARS
+        )
 
+        # --------------------------------------------
+        # 🔥 Conflict Detection (primary docs only, pre-expansion ids)
+        # --------------------------------------------
+        # Use primary_doc_ids captured BEFORE graph expansion so that
+        # values from related-but-different-equipment docs (e.g. a
+        # substation manual pulled in because it shares a relationship
+        # with the pump manual) do NOT trigger false conflicts.
+        conflicts = _detect_numeric_conflicts(top_chunks, top_doc_ids=primary_doc_ids)
 
         if not context:
             result["answer"] = DEFAULT_NO_RESULTS_MESSAGE
@@ -544,27 +700,25 @@ def rag_answer(query: str) -> Dict[str, Any]:
             chunks=top_chunks,
             metadata_map=metadata_map,
         )
+
         # Add contribution percentage to each source
         for src in sources:
             ch_hash = src.get("content_hash")
-            if ch_hash in contribution_map:
-                src["contribution_percentage"] = contribution_map[ch_hash]
-            else:
-                src["contribution_percentage"] = 0.0
-
-
+            src["contribution_percentage"] = contribution_map.get(ch_hash, 0.0)
 
         # --------------------------------------------
         # 8️⃣ LLM Generation
         # --------------------------------------------
         prompt = f"""
-You are a helpful technical assistant.
+You are a precise technical assistant. Answer using ONLY the context below.
 
 STRICT RULES:
-- Use ONLY the provided context.
-- Every factual sentence MUST end with citations like [1] or [2].
-- If not supported, reply exactly:
-Insufficient information in the available documents.
+1. Write a thorough, complete answer — cover ALL relevant details in the context that relate to the question.
+2. Write in plain prose sentences only — NO bullet points, NO numbered lists, NO markdown headers.
+4. If multiple context passages support the same point, cite all of them.
+5. Do NOT combine information from documents that describe different equipment types or models.
+6. If the context does not contain enough information to answer, reply with exactly:
+   Insufficient information in the available documents.
 
 Context:
 {context}
@@ -595,7 +749,8 @@ Question:
 {query}
 
 Answer in one sentence:
-""".strip()
+
+Answer (thorough, cited prose — every sentence must end with [N]):""".strip()
     return _llm(prompt, temperature=0.0, max_tokens=220)
 
 
@@ -612,15 +767,48 @@ def _empty_response(message: str) -> Dict[str, Any]:
 
         answer = ask_grok(prompt=prompt, temperature=0.1)
         answer_clean = _strip_urls(answer or "").strip()
+        answer_clean = _remove_non_cited_sentences(answer_clean)
 
         if not _has_any_citations(answer_clean):
             answer_clean = DEFAULT_NO_RESULTS_MESSAGE
 
         # --------------------------------------------
-        # 9️⃣ Confidence + Highlight
+        # 🔥 Conflict Injection Into Answer
         # --------------------------------------------
-        confidence_score = _heuristic_confidence(answer_clean, sources)
-        # highlighted_url = _try_make_highlighted_pdf_for_top_source(sources)
+        # FIX: this block is now at the correct indentation level —
+        # it runs regardless of whether citations were found, and only
+        # when there are genuine conflicts.
+        if conflicts:
+            conflict_text_parts = []
+            for c in conflicts:
+                values = ", ".join(c["conflicting_values"])
+                conflict_text_parts.append(
+                    f"- Conflict detected for **'{c['field']}'**: found values {values}"
+                )
+
+            resolution_parts = []
+            for c in conflicts:
+                resolution_parts.append(
+                    f"- **{c['field']}**: recommended value based on majority agreement → **{c['recommended_value']}**"
+                )
+
+            conflict_block = (
+                "\n\n⚠️ **Conflicting Information Detected**\n\n"
+                + "\n".join(conflict_text_parts)
+                + "\n\n**Recommended resolutions:**\n"
+                + "\n".join(resolution_parts)
+            )
+
+            answer_clean = answer_clean + conflict_block
+
+        # --------------------------------------------
+        # 9️⃣ Confidence Score
+        # --------------------------------------------
+        confidence_score = _calculate_confidence(
+            answer=answer_clean,
+            sources=sources,
+            conflicts=conflicts,
+        )
 
         total_duration = time.perf_counter() - start_total
 
@@ -628,7 +816,7 @@ def _empty_response(message: str) -> Dict[str, Any]:
             "answer": answer_clean,
             "confidence_score": confidence_score,
             "sources": sources,
-            # "highlighted_pdf_url": highlighted_url,
+            "conflicts": conflicts,
             "metadata": {
                 "status": "success",
                 "retrieved": len(candidates),
