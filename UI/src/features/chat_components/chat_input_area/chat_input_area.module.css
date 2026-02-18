@@ -1,0 +1,52 @@
+/* src/features/chat_components/chat_input_area/chat_input_area.module.css */
+
+.footer {
+  flex-shrink: 0;
+  padding: 1rem;
+  position: relative;
+}
+
+.footerContent {
+  max-width: 48rem;
+  margin: 0 auto;
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.controlsGroup {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.zapButton {
+  padding: 0.25rem;
+  border-radius: 9999px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+
+.inputForm {
+  flex: 1;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.textInput {
+  flex: 1;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  outline: none;
+}
+
+.sendButton {
+  padding: 0.5rem 1.5rem;
+  border-radius: 0.75rem;
+  font-weight: 500;
+  border: none;
+  cursor: pointer;
+}

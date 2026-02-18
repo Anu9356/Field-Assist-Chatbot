@@ -1,0 +1,69 @@
+/* src/pages/technician_chat/technician_chat.module.css */
+
+.container {
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+  /* Colors moved to TSX */
+}
+
+.contentPanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+}
+
+.chatMain {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem;
+  scroll-behavior: smooth;
+}
+
+@media (min-width: 768px) {
+  .chatMain {
+    padding: 1.5rem;
+  }
+}
+
+.chatContainer {
+  max-width: 48rem;
+  margin-left: auto;
+  margin-right: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+/* Welcome State */
+.welcomeWrapper {
+  text-align: center;
+  margin-top: 5rem;
+}
+
+.welcomeIconBox {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 1rem;
+  margin: 0 auto 1rem auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.welcomeEmoji {
+  font-size: 1.5rem;
+}
+
+.welcomeTitle {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.welcomeText {
+  max-width: 24rem;
+  margin: 0 auto;
+}
