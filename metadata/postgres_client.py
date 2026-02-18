@@ -640,3 +640,176 @@ def fetch_domains_by_document_ids(document_ids: List[str]) -> Dict[str, str]:
             rows = cur.fetchall()
 
     return {row[0]: row[1] for row in rows}
+
+
+def delete_document_cascade(
+    object_key: str,
+    delete_vectors_callback=None
+) -> Dict[str, Any]:
+    """
+    Cascade delete a document and ALL its related data across all tables.
+    
+    Deletion order (respects foreign key constraints):
+    1. document_relationships (references documents table)
+    2. document_equipment (references documents + equipment)
+    3. chunk_metadata (contains chunks for this document)
+    4. documents (the document record itself)
+    5. orphaned equipment entries (equipment with no remaining doc links)
+    
+    Args:
+        object_key: The MinIO object_key identifying the document
+        delete_vectors_callback: Optional function(content_hashes: List[str]) 
+                                to delete vectors from Qdrant
+    
+    Returns:
+        Dict with deletion counts for each table
+    """
+    result = {
+        "object_key": object_key,
+        "deleted": {
+            "chunk_metadata": 0,
+            "document_relationships": 0,
+            "document_equipment": 0,
+            "documents": 0,
+            "orphaned_equipment": 0,
+            "vectors": 0,
+        },
+        "document_ids": [],
+        "content_hashes": [],
+    }
+    
+    with _conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            # ─── Step 1: Find all document_ids for this object_key ───────────
+            # (there should only be 1, but handle edge cases)
+            cur.execute(
+                "SELECT DISTINCT document_id FROM chunk_metadata WHERE object_key = %s",
+                (object_key,)
+            )
+            doc_rows = cur.fetchall()
+            document_ids = [row["document_id"] for row in doc_rows if row["document_id"]]
+            result["document_ids"] = document_ids
+            
+            if not document_ids:
+                logger.warning(
+                    "No document_ids found for object_key",
+                    extra={"object_key": object_key}
+                )
+                # Still try to delete chunk_metadata by object_key
+                # (handles orphaned chunks with no document_id)
+                cur.execute(
+                    "SELECT content_hash FROM chunk_metadata WHERE object_key = %s",
+                    (object_key,)
+                )
+                hash_rows = cur.fetchall()
+                content_hashes = [row["content_hash"] for row in hash_rows]
+                result["content_hashes"] = content_hashes
+                
+                cur.execute(
+                    "DELETE FROM chunk_metadata WHERE object_key = %s",
+                    (object_key,)
+                )
+                result["deleted"]["chunk_metadata"] = cur.rowcount
+                
+                logger.info(
+                    "Deleted orphaned chunks (no document_id)",
+                    extra={
+                        "object_key": object_key,
+                        "chunks_deleted": cur.rowcount
+                    }
+                )
+                
+                # Call vector deletion callback if provided
+                if delete_vectors_callback and content_hashes:
+                    try:
+                        delete_vectors_callback(content_hashes)
+                        result["deleted"]["vectors"] = len(content_hashes)
+                    except Exception:
+                        logger.exception("Vector deletion callback failed")
+                
+                return result
+            
+            # ─── Step 2: Collect content_hashes BEFORE deleting chunks ───────
+            cur.execute(
+                "SELECT content_hash FROM chunk_metadata WHERE document_id = ANY(%s)",
+                (document_ids,)
+            )
+            hash_rows = cur.fetchall()
+            content_hashes = [row["content_hash"] for row in hash_rows]
+            result["content_hashes"] = content_hashes
+            
+            # ─── Step 3: Delete document_relationships ───────────────────────
+            # (FK constraint: references documents table)
+            cur.execute(
+                """
+                DELETE FROM document_relationships
+                WHERE source_document_id = ANY(%s)
+                   OR target_document_id = ANY(%s)
+                """,
+                (document_ids, document_ids)
+            )
+            result["deleted"]["document_relationships"] = cur.rowcount
+            
+            # ─── Step 4: Get equipment_ids before deleting document_equipment ─
+            cur.execute(
+                "SELECT equipment_id FROM document_equipment WHERE document_id = ANY(%s)",
+                (document_ids,)
+            )
+            equipment_rows = cur.fetchall()
+            equipment_ids = [row["equipment_id"] for row in equipment_rows]
+            
+            # ─── Step 5: Delete document_equipment links ─────────────────────
+            cur.execute(
+                "DELETE FROM document_equipment WHERE document_id = ANY(%s)",
+                (document_ids,)
+            )
+            result["deleted"]["document_equipment"] = cur.rowcount
+            
+            # ─── Step 6: Delete chunk_metadata ───────────────────────────────
+            cur.execute(
+                "DELETE FROM chunk_metadata WHERE document_id = ANY(%s)",
+                (document_ids,)
+            )
+            result["deleted"]["chunk_metadata"] = cur.rowcount
+            
+            # ─── Step 7: Delete from documents table ─────────────────────────
+            cur.execute(
+                "DELETE FROM documents WHERE document_id = ANY(%s)",
+                (document_ids,)
+            )
+            result["deleted"]["documents"] = cur.rowcount
+            
+            # ─── Step 8: Clean up orphaned equipment entries ─────────────────
+            # Delete equipment entries that are no longer linked to any document
+            if equipment_ids:
+                cur.execute(
+                    """
+                    DELETE FROM equipment
+                    WHERE equipment_id = ANY(%s)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM document_equipment
+                          WHERE equipment_id = equipment.equipment_id
+                      )
+                    """,
+                    (equipment_ids,)
+                )
+                result["deleted"]["orphaned_equipment"] = cur.rowcount
+    
+    # ─── Step 9: Delete vectors from Qdrant (outside transaction) ────────────
+    if delete_vectors_callback and content_hashes:
+        try:
+            delete_vectors_callback(content_hashes)
+            result["deleted"]["vectors"] = len(content_hashes)
+        except Exception:
+            logger.exception("Vector deletion callback failed")
+    
+    logger.info(
+        "Cascade delete completed",
+        extra={
+            "object_key": object_key,
+            "document_ids": document_ids,
+            "deleted_counts": result["deleted"],
+        }
+    )
+    
+    return result

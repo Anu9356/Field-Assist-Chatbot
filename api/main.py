@@ -13,7 +13,8 @@ from pydantic import BaseModel
 
 from dotenv import load_dotenv
 from pathlib import Path
-
+nltk.download("punkt")
+nltk.download("punkt_tab")
 # Explicit path so .env is always found regardless of where uvicorn is launched from
 # api/main.py → parent = api/ → parent = field-assist/ (project root)
 _ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
@@ -347,32 +348,50 @@ def admin_delete_document(
     delete_from_minio: bool = Query(False, description="Also delete the original object from MinIO"),
     bucket: str = Query(None, description="MinIO bucket (defaults to MINIO_BUCKET)"),
 ):
+    """
+    CASCADE DELETE a document across all tables:
+    - document_relationships
+    - document_equipment  
+    - chunk_metadata
+    - documents
+    - orphaned equipment entries
+    - Qdrant vectors
+    - (optional) MinIO object
+    """
+    from metadata.postgres_client import delete_document_cascade
+    
     bucket = bucket or MINIO_BUCKET
     object_key = document_name
-
-    content_hashes = delete_by_object_key(object_key)
-    if content_hashes:
-        delete_vectors(content_hashes)
-    delete_vectors_by_object_key(object_key)
-
+    
+    # Define vector deletion callback
+    def delete_vectors_fn(content_hashes):
+        if content_hashes:
+            delete_vectors(content_hashes)
+            delete_vectors_by_object_key(object_key)
+    
+    # Cascade delete from all tables + vectors
+    result = delete_document_cascade(
+        object_key=object_key,
+        delete_vectors_callback=delete_vectors_fn
+    )
+    
+    # Optionally delete from MinIO
     if delete_from_minio:
         try:
             delete_object(bucket, object_key)
+            result["deleted_from_minio"] = True
         except Exception as e:
             raise HTTPException(
                 status_code=500,
-                detail=f"Deleted vectors/metadata, but failed to delete MinIO object: {str(e)}",
+                detail=f"Deleted from DB/Qdrant, but MinIO deletion failed: {str(e)}",
             )
-
-    return {
-        "status": "deleted",
-        "document_name": document_name,
-        "deleted_chunks": len(content_hashes or []),
-        "deleted_from_minio": bool(delete_from_minio),
-        "bucket": bucket,
-        "object_key": object_key,
-    }
-
+    else:
+        result["deleted_from_minio"] = False
+    
+    result["bucket"] = bucket
+    result["status"] = "cascade_delete_complete"
+    
+    return result
 
 @app.post("/admin/document/update")
 def admin_update_document(
