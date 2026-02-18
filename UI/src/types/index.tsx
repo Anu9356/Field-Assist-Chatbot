@@ -24,6 +24,7 @@ export interface Message {
   conflicts?: Conflict[];
   confidence_score?: number;
   suggestions?: string[];
+  is_error?: boolean;
   feedback?: 'positive' | 'negative' | null;
 }
 

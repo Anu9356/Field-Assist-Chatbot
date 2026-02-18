@@ -34,7 +34,13 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   const processed_content = message.content.replace(/\[(\d+)\]/g, '[$1](citation:$1)');
 
   const handle_play = () => { isThisBubbleSpeaking ? cancel() : speak(message.content, message.id); };
-  const copy_message = () => { navigator.clipboard.writeText(message.content); setCopied(true); setTimeout(() => setCopied(false), 2000); };
+  
+  const copy_message = () => { 
+    navigator.clipboard.writeText(message.content); 
+    setCopied(true); 
+    setTimeout(() => setCopied(false), 2000); 
+  };
+
   const handlePositive = () => { submit_feedback(message.id, 'positive'); };
   const handleNegative = () => { setShowFeedbackModal(true); };
   
@@ -95,7 +101,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
                   return <a href={href} className="text-blue-500 hover:underline dark:text-blue-400" target="_blank" rel="noopener noreferrer" {...props}>{children}</a>;
                 },
                 strong: ({node, ...props}) => <strong className="font-bold text-gray-900 dark:text-white" {...props} />,
-                p: ({node, ...props}) => <p className="mb-3 last:mb-0" {...props} />
+                p: ({node, ...props}) => <p className="mb-3 last:mb-0 leading-relaxed" {...props} />
               }}
             >
               {processed_content}
@@ -130,11 +136,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
                     <>
                       <StopCircle size={14} className="fill-current" />
                       <span className="font-medium">Stop</span>
-                      <span className={styles.visualizer}>
-                        <span className={clsx(styles.bar1, "bg-blue-600 dark:bg-blue-400")}></span>
-                        <span className={clsx(styles.bar2, "bg-blue-600 dark:bg-blue-400")}></span>
-                        <span className={clsx(styles.bar3, "bg-blue-600 dark:bg-blue-400")}></span>
-                      </span>
+                      <div className="flex gap-0.5 items-end h-3 ml-1">
+                        <span className="w-0.5 h-full bg-current animate-[bounce_1s_infinite]"></span>
+                        <span className="w-0.5 h-2/3 bg-current animate-[bounce_1s_infinite_0.1s]"></span>
+                        <span className="w-0.5 h-1/2 bg-current animate-[bounce_1s_infinite_0.2s]"></span>
+                      </div>
                     </>
                   ) : (
                     <>
@@ -157,11 +163,14 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
 
         {/* Sources Accordion */}
         {!is_user && message.citations && message.citations.length > 0 && (
-          <div className={clsx(styles.sourcesSection, "border-gray-100 dark:border-gray-700")}>
-            <button onClick={() => setSourcesOpen(!sourcesOpen)} className={clsx(styles.accordionHeader, "text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700/50")}>
+          <div className={clsx(styles.sourcesSection, "border-t border-gray-100 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/30")}>
+            <button 
+              onClick={() => setSourcesOpen(!sourcesOpen)} 
+              className={clsx(styles.accordionHeader, "text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700/50")}
+            >
               <div className="flex items-center gap-2">
-                <BookOpen size={14} />
-                <span>Used Sources ({message.citations.length})</span>
+                <BookOpen size={14} className="text-blue-500" />
+                <span className="font-medium text-xs uppercase tracking-wider">Used Sources ({message.citations.length})</span>
               </div>
               {sourcesOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             </button>
@@ -171,17 +180,26 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
                 {message.citations.map((cit) => (
                   <button 
                     key={cit.id}
-                    onClick={() => set_viewing_citation(cit)}
+                    onClick={() => {
+                        console.log("Viewing citation:", cit); // Debug log
+                        set_viewing_citation(cit);
+                    }}
                     className={clsx(
                       styles.sourceItem, 
-                      "bg-gray-50 dark:bg-gray-800/50 border-gray-200 dark:border-gray-700 hover:border-blue-300 dark:hover:border-blue-700 hover:bg-blue-50 dark:hover:bg-blue-900/20"
+                      "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:border-blue-400 dark:hover:border-blue-500 shadow-sm"
                     )}
                   >
                     <div className={styles.sourceTitle}>
-                      <span className={clsx(styles.docName, "text-gray-700 dark:text-gray-300")}>{cit.doc_name}</span>
-                      <span className={clsx(styles.pageTag, "bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400")}>Page {cit.page_number}</span>
+                      <span className={clsx(styles.docName, "text-blue-600 dark:text-blue-400 font-medium")}>
+                        {cit.doc_name}
+                      </span>
+                      <span className={clsx(styles.pageTag, "bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 text-[10px]")}>
+                        Page {cit.page_number}
+                      </span>
                     </div>
-                    <p className={clsx(styles.previewText, "text-gray-500 dark:text-gray-400")}>"{cit.preview_text}"</p>
+                    <p className={clsx(styles.previewText, "text-gray-500 dark:text-gray-400 line-clamp-2")}>
+                      "{cit.preview_text}"
+                    </p>
                   </button>
                 ))}
               </div>

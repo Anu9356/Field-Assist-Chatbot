@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
 import { api } from '../services/api'; 
 import type { Message, ChatSession, Citation } from '../types';
-import { Toast, type ToastType } from '../components/ui/toast/toast'; // Update path if needed
+import { Toast, type ToastType } from '../components/ui/toast/toast';
 
 interface ChatContextType {
   sessions: ChatSession[];
@@ -10,14 +10,14 @@ interface ChatContextType {
   
   // Loading States
   is_thinking: boolean;
-  loading_step: string;     // <--- Added back
-  loading_progress: number; // <--- Added back
+  loading_step: string;
+  loading_progress: number;
   
   // Actions
-  create_new_session: () => void;
+  create_new_session: () => Promise<void>;
   switch_session: (id: string) => void;
   send_message: (text: string) => Promise<void>;
-  cancel_request: () => void; // <--- Added back
+  cancel_request: () => void;
   submit_feedback: (msgId: string, rating: 'positive' | 'negative', reason?: string) => void;
   clear_chat: () => void;
   
@@ -57,6 +57,7 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
         }
       } catch (err) {
         console.error("Failed to load history", err);
+        await create_new_session();
       }
     };
     init();
@@ -67,12 +68,12 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
     if (!current_session_id) return;
     
     const loadMessages = async () => {
-      setMessages([]); // Clear view to avoid flickering old chat
       try {
         const msgs = await api.getSessionMessages(current_session_id);
         setMessages(msgs);
       } catch (err) {
-        setToast({ msg: "Failed to load messages", type: 'error' });
+        console.error("Failed to load messages", err);
+        setToast({ msg: "Failed to load history", type: 'error' });
       }
     };
     loadMessages();
@@ -85,6 +86,7 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
       setCurrentSessionId(newSession.id);
       setMessages([]);
     } catch (err) {
+      console.error(err);
       setToast({ msg: "Could not create session", type: 'error' });
     }
   };
@@ -105,7 +107,14 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const send_message = async (text: string) => {
-    if (!current_session_id) return;
+    // If no session exists, create one first
+    let activeSessionId = current_session_id;
+    if (!activeSessionId) {
+        const newSession = await api.createSession("New Chat");
+        setSessions(prev => [newSession, ...prev]);
+        setCurrentSessionId(newSession.id);
+        activeSessionId = newSession.id;
+    }
 
     // 1. Optimistic UI: Add user message
     const tempUserMsg: Message = {
@@ -125,27 +134,37 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
     abortControllerRef.current = new AbortController();
 
     try {
-      // Simulate steps for UI effect (optional, makes it feel "smart")
-      // In a real app, you might get these updates via WebSocket
-      setTimeout(() => { setLoadingStep("Searching manuals..."); setLoadingProgress(40); }, 500);
-      setTimeout(() => { setLoadingStep("Synthesizing answer..."); setLoadingProgress(80); }, 1500);
+      // Simulate steps for UI effect
+      const timer1 = setTimeout(() => { setLoadingStep("Searching manuals..."); setLoadingProgress(40); }, 500);
+      const timer2 = setTimeout(() => { setLoadingStep("Synthesizing answer..."); setLoadingProgress(80); }, 1500);
 
       // 3. API CALL
-      const response = await api.sendMessage(current_session_id, text);
+      const response = await api.sendMessage(activeSessionId!, text);
       
+      clearTimeout(timer1);
+      clearTimeout(timer2);
+
       // 4. Success
       setMessages(prev => [...prev, response.message]);
       setLoadingProgress(100);
       
-      // Refresh session list (to update title if changed)
-      const sessions = await api.getSessions();
-      setSessions(sessions);
+      // Optional: Refresh session list to update title if backend generates one
+      // const updatedSessions = await api.getSessions();
+      // setSessions(updatedSessions);
 
     } catch (error: any) {
       if (error.name === 'AbortError') {
         // Handled in cancel_request
       } else {
         console.error(error);
+        const errorMsg: Message = {
+            id: Date.now().toString(),
+            role: 'ai',
+            content: "I'm having trouble connecting to the Knowledge Base. Please try again.",
+            timestamp: new Date().toISOString(),
+            is_error: true
+        };
+        setMessages(prev => [...prev, errorMsg]);
         setToast({ msg: "Failed to get response. Is backend running?", type: "error" });
       }
     } finally {
@@ -163,6 +182,7 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
       await api.submitFeedback(msgId, rating, reason);
       setToast({ msg: "Feedback received", type: 'success' });
     } catch (err) {
+      console.error(err);
       setToast({ msg: "Failed to submit feedback", type: 'error' });
     }
   };

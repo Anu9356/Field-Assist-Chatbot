@@ -1,15 +1,14 @@
-import type { ChatSession, Message, ChatResponse, Document } from '../types';
+import type { ChatSession, Message, ChatResponse, Document } from '../types/index';
 
 // --- CONFIGURATION ---
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+// Ensure this matches your running FastAPI URL
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 // --------------------------------------------------------------------------
-// TOGGLE THIS: Set to 'false' when your backend is ready!
-const USE_MOCK_API = true; 
+// IMPORTANT: Set this to 'false' to use the Real Python Backend!
+const USE_MOCK_API = false; 
 // --------------------------------------------------------------------------
 
-// --- INTERFACE ---
-// Both Real and Mock clients must implement this standard set of methods
 interface ApiService {
   // Chat
   getSessions(): Promise<ChatSession[]>;
@@ -18,7 +17,7 @@ interface ApiService {
   sendMessage(sessionId: string, text: string): Promise<ChatResponse>;
   submitFeedback(messageId: string, rating: 'positive' | 'negative', reason?: string): Promise<void>;
   
-  // Documents
+  // Documents (Placeholders for now)
   getDocuments(): Promise<Document[]>;
   uploadFiles(files: File[]): Promise<Document[]>;
   deleteDocument(id: string): Promise<void>;
@@ -27,105 +26,95 @@ interface ApiService {
 }
 
 // ============================================================================
-// 1. REAL API CLIENT (Uses fetch + this.request)
+// 1. REAL API CLIENT (Chat Integrated)
 // ============================================================================
 class RealApiClient implements ApiService {
   
-  // Private helper for fetch boilerplate
+  /**
+   * Generic fetch wrapper to handle errors
+   */
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      headers: { 'Content-Type': 'application/json' },
-      ...options,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.message || `API Error: ${response.statusText}`);
+    try {
+      const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+        headers: { 
+          'Content-Type': 'application/json',
+        },
+        ...options,
+      });
+
+      if (!response.ok) {
+        // Try to parse backend error details
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.detail || `API Error: ${response.status} ${response.statusText}`);
+      }
+
+      return response.json();
+    } catch (err) {
+      console.error(`API Request Failed: ${endpoint}`, err);
+      throw err;
     }
-    return response.json();
   }
 
-  async getSessions() { return this.request<ChatSession[]>('/sessions'); }
-  async getSessionMessages(id: string) { return this.request<Message[]>(`/sessions/${id}/messages`); }
+  // --- CORE INTEGRATION: SEND MESSAGE ---
+  async sendMessage(_sessionId: string, text: string): Promise<ChatResponse> {
+    // 1. Send Payload to FastAPI: class QueryRequest(BaseModel): query: str
+    const data = await this.request<any>('/query', {
+      method: 'POST',
+      body: JSON.stringify({ query: text })
+    });
+
+    // 2. Map Backend Response to Frontend Message Format
+    // Backend returns: { answer, confidence_score, citations, highlighted_pdf_url }
+    const aiMessage: Message = {
+      id: Date.now().toString(),
+      role: 'ai', 
+      content: data.answer,
+      timestamp: new Date().toISOString(),
+      confidence_score: data.confidence_score,
+      citations: (data.citations || []).map((c: any) => ({
+        id: c.id,
+        doc_name: c.doc_name,
+        page_number: c.page_number,
+        preview_text: c.preview_text || c.text,
+        file_url: c.file_url
+      }))
+    };
+
+    return { message: aiMessage };
+  }
+
+  // --- SAFE PLACEHOLDERS (Prevents crashes while you build Admin Dashboard) ---
+
+  async getSessions(): Promise<ChatSession[]> { return []; }
+  async getSessionMessages(id: string) { return []; }
   
-  async createSession(title: string = "New Chat") {
-    return this.request<ChatSession>('/sessions', {
-      method: 'POST', body: JSON.stringify({ title })
-    });
-  }
-
-  async sendMessage(sessionId: string, text: string) {
-    return this.request<ChatResponse>('/chat', {
-      method: 'POST', body: JSON.stringify({ session_id: sessionId, message: text })
-    });
+  async createSession(title: string = "New Chat") { 
+    return { 
+      id: Date.now().toString(), 
+      title, 
+      created_at: new Date().toISOString() 
+    };
   }
 
   async submitFeedback(messageId: string, rating: 'positive' | 'negative', reason?: string) {
-    return this.request<void>('/feedback', {
-      method: 'POST', body: JSON.stringify({ message_id: messageId, rating, reason })
-    });
+    console.log("Feedback submitted:", { messageId, rating, reason });
   }
 
-  async getDocuments() { return this.request<Document[]>('/documents'); }
-  
-  async uploadFiles(files: File[]) {
-    const formData = new FormData();
-    files.forEach(f => formData.append('files', f));
-    // Note: Fetch handles Content-Type for FormData automatically
-    const res = await fetch(`${API_BASE_URL}/upload`, { method: 'POST', body: formData });
-    if (!res.ok) throw new Error("Upload failed");
-    return res.json();
-  }
-
-  async deleteDocument(id: string) {
-    return this.request<void>(`/documents/${id}`, { method: 'DELETE' });
-  }
-
-  async updateDocument(id: string, updates: Partial<Document>) {
-    return this.request<Document>(`/documents/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(updates)
-    });
-  }
-
-  async getDocumentViewUrl(id: string) {
-    return `${API_BASE_URL}/documents/${id}/view`;
-  }
+  async getDocuments() { return []; }
+  async uploadFiles(files: File[]) { return []; }
+  async deleteDocument(id: string) {}
+  async updateDocument(id: string, updates: Partial<Document>) { return {} as Document; }
+  async getDocumentViewUrl(id: string) { return '#'; }
 }
 
 // ============================================================================
-// 2. MOCK API CLIENT (Uses In-Memory Arrays)
+// 2. MOCK API CLIENT (Legacy)
 // ============================================================================
 class MockApiClient implements ApiService {
-  // Mock Data Storage
-  private sessions: ChatSession[] = [
-    { id: '1', title: 'Hydraulic Pump Issue', created_at: new Date().toISOString() },
-  ];
-  
-  private messages: Record<string, Message[]> = {
-    '1': [
-      { id: 'm1', role: 'user', content: 'Why is the main pump overheating?', timestamp: new Date().toISOString() },
-      { id: 'm2', role: 'ai', content: 'Overheating is usually caused by low fluid levels.', timestamp: new Date().toISOString() }
-    ],
-  };
-
-  private documents: Document[] = [
-    { id: 'd1', name: 'Pump_Manual_v2.pdf', type: 'PDF', size: '2.4 MB', uploaded_at: '2023-10-12', status: 'Ready', tags: ['manual', 'pump'] },
-    { id: 'd2', name: 'Safety_Guide_2024.docx', type: 'DOCX', size: '1.1 MB', uploaded_at: '2023-11-05', status: 'Indexing', tags: ['safety'] }
-  ];
-
-  // Helper to simulate network delay
-  private async wait(ms = 800) { return new Promise(resolve => setTimeout(resolve, ms)); }
-
-  async getSessions() { await this.wait(); return [...this.sessions]; }
-  
-  async getSessionMessages(id: string) { await this.wait(); return this.messages[id] || []; }
-  
-  async createSession(title: string) {
-    await this.wait();
-    const newSession = { id: Date.now().toString(), title, created_at: new Date().toISOString() };
-    this.sessions.unshift(newSession);
-    return newSession;
-  }
+  messages: any;
+  async getSessions() { return []; }
+  async getSessionMessages() { return []; }
+  async createSession() { return { id: '1', title: 'Mock', created_at: '' }; }
   
   async sendMessage(id: string, text: string) {
     await this.wait(2000); // Simulate AI Thinking
@@ -146,52 +135,16 @@ class MockApiClient implements ApiService {
     
     return { message: aiMsg };
   }
-  
-  async submitFeedback() { await this.wait(); }
-
-  // --- Document Methods ---
-
-  async getDocuments() { 
-    await this.wait(); 
-    return [...this.documents]; 
+  wait(arg0: number) {
+    throw new Error('Method not implemented.');
   }
   
-  async uploadFiles(files: File[]) {
-    await this.wait(1500);
-    const newDocs: Document[] = files.map((f, i) => ({
-      id: `new_${Date.now()}_${i}`,
-      name: f.name,
-      type: f.name.split('.').pop()?.toUpperCase() || 'FILE',
-      size: `${(f.size / 1024 / 1024).toFixed(2)} MB`,
-      uploaded_at: new Date().toISOString(),
-      status: 'Indexing'
-    }));
-    // Simulate updating list
-    this.documents = [...newDocs, ...this.documents];
-    return newDocs;
-  }
-
-  // FIXED: Manipulate local array instead of using this.request
-  async deleteDocument(id: string) {
-    await this.wait(500);
-    this.documents = this.documents.filter(d => d.id !== id);
-  }
-
-  // FIXED: Manipulate local array instead of using this.request
-  async updateDocument(id: string, updates: Partial<Document>) {
-    await this.wait(500);
-    const index = this.documents.findIndex(d => d.id === id);
-    if (index !== -1) {
-      this.documents[index] = { ...this.documents[index], ...updates };
-      return this.documents[index];
-    }
-    throw new Error("Document not found");
-  }
-
-  async getDocumentViewUrl(id: string) {
-    return `#view-doc-${id}`; // Dummy link for mock
-  }
+  async submitFeedback() {}
+  async getDocuments() { return []; }
+  async uploadFiles() { return []; }
+  async deleteDocument() {}
+  async updateDocument() { return {} as any; }
+  async getDocumentViewUrl() { return '#'; }
 }
 
-// Export based on flag
 export const api = USE_MOCK_API ? new MockApiClient() : new RealApiClient();

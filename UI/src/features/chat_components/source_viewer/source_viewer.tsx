@@ -8,6 +8,12 @@ export const SourceViewer = () => {
 
   if (!viewing_citation) return null;
 
+  const handleOpenOriginal = () => {
+    if (viewing_citation.file_url) {
+      window.open(viewing_citation.file_url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
   return (
     <div className={styles.container}>
       
@@ -27,6 +33,7 @@ export const SourceViewer = () => {
         <button 
           onClick={() => set_viewing_citation(null)}
           className={styles.closeBtn}
+          title="Close Viewer"
         >
           <X size={20} />
         </button>
@@ -62,9 +69,12 @@ export const SourceViewer = () => {
 
       {/* Footer Actions */}
       <div className={styles.footer}>
-        <button className={styles.openBtn}>
+        <button 
+        onClick={handleOpenOriginal}
+        className={styles.openBtn}
+        >
           <ExternalLink size={16} />
-          Open Original PDF
+          {viewing_citation.file_url ? "Open Original PDF" : "File Link Unavailable"}
         </button>
       </div>
     </div>
