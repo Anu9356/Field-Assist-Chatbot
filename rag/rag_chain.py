@@ -15,6 +15,15 @@ from llm.grok_client import ask_grok, ask_grok_json
 from retrieval.retriever import hybrid_retrieve
 from retrieval.reranker import rerank
 
+# for detecting conflicts
+from rag.conflict_detector import ConflictDetector, DocumentChunk
+from rag.conflict_presenter import ConflictPresenter
+from rag.conflict_resolver import ConflictResolver
+
+_conflict_detector  = ConflictDetector()
+_conflict_presenter = ConflictPresenter()
+_conflict_resolver  = ConflictResolver()
+
 # Intent routing
 from rag.query_intent import (
     detect_intent,
@@ -333,6 +342,116 @@ def _detect_numeric_conflicts(chunks: List[dict], top_doc_ids: Optional[set] = N
         })
 
     return conflicts
+
+def _chunks_to_domain(chunks: List[dict]) -> List[DocumentChunk]:
+    """
+    Convert RAG pipeline dicts into DocumentChunk objects
+    for semantic / safety / procedural conflict detection.
+    """
+    domain_chunks = []
+    seen_hashes = set()
+
+    for ch in chunks:
+        payload = ch.get("payload", {})
+        ch_hash = payload.get("content_hash") or ch.get("content_hash", "")
+
+        if ch_hash in seen_hashes:
+            continue
+        seen_hashes.add(ch_hash)
+
+        text = (payload.get("text") or ch.get("text") or "").strip()
+        if not text:
+            continue
+
+        raw_type = (payload.get("doc_type") or payload.get("document_type") or "unknown").lower()
+        doc_type_map = {
+            "regulation": "regulation",
+            "standard":   "standard",
+            "manual":     "oem_manual",
+            "safety":     "safety_bulletin",
+            "spec":       "technical_spec",
+            "service":    "service_manual",
+            "field":      "field_guide",
+            "training":   "training_doc",
+        }
+        mapped_type = next(
+            (v for k, v in doc_type_map.items() if k in raw_type),
+            "unknown"
+        )
+
+        domain_chunks.append(DocumentChunk(
+            content   = text,
+            doc_id    = str(payload.get("document_id") or ch.get("document_id") or ch_hash),
+            source    = (
+                payload.get("document_name")
+                or payload.get("object_key")
+                or payload.get("doc_key")
+                or "Unknown"
+            ),
+            version   = payload.get("version") or payload.get("doc_version"),
+            date      = payload.get("date") or payload.get("created_date"),
+            authority = int(payload.get("authority", 0)),
+            doc_type  = mapped_type,
+            page      = payload.get("page_number"),
+        ))
+
+    return domain_chunks
+
+
+def _build_conflicts(
+    top_chunks: List[dict],
+    primary_doc_ids: set,
+) -> Dict[str, Any]:
+    """
+    Single entry point for ALL conflict detection.
+
+    Runs:
+    - Numeric contradiction detection    (CL AC 1 - numerical)
+    - Semantic divergence detection      (CL AC 1 - semantic)
+    - Safety requirement conflicts       (CL AC 1 - safety)
+    - Procedural step conflicts          (CL AC 1 - procedural)
+
+    Returns a single unified dict:
+    {
+      "numeric": [...],        # existing numeric conflict format
+      "semantic": {            # CL AC 2 - side-by-side, metadata, visual warnings
+        "total": int,
+        "has_critical": bool,
+        "summary": { "critical": N, "high": N, "medium": N, "low": N },
+        "conflicts": [{ type, severity, visual, comparison, description }]
+      },
+      "resolutions": [...]     # CL AC 3 - authority ranking + recommendations
+    }
+    """
+    # --- Numeric (existing logic, primary docs only) ---
+    numeric_conflicts = _detect_numeric_conflicts(top_chunks, top_doc_ids=primary_doc_ids)
+
+    # --- Semantic / Safety / Procedural (new logic, primary docs only) ---
+    primary_chunks = [
+        ch for ch in top_chunks
+        if (ch.get("payload", {}).get("document_id") or ch.get("document_id"))
+        in primary_doc_ids
+    ]
+    domain_chunks = _chunks_to_domain(primary_chunks)
+
+    # Need at least 2 distinct documents for cross-doc detection
+    unique_doc_ids = {dc.doc_id for dc in domain_chunks}
+    if len(unique_doc_ids) < 2:
+        return {
+            "numeric":     numeric_conflicts,
+            "semantic":    _conflict_presenter.present([]),
+            "resolutions": [],
+        }
+
+    detected    = _conflict_detector.detect(domain_chunks)   # CL AC 1
+    presented   = _conflict_presenter.present(detected)      # CL AC 2
+    resolutions = _conflict_resolver.resolve(detected)       # CL AC 3
+
+    return {
+        "numeric":     numeric_conflicts,
+        "semantic":    presented,
+        "resolutions": resolutions,
+    }
 
 
 # --------------------------------------------------
@@ -848,7 +967,8 @@ def rag_answer(query: str) -> Dict[str, Any]:
             return _empty_response(DEFAULT_NO_RESULTS_MESSAGE)
 
         # 8 Conflict Detection (primary docs only, pre-expansion ids)
-        conflicts = _detect_numeric_conflicts(top_chunks, top_doc_ids=primary_doc_ids)
+        # 8 Conflict Detection — numeric + semantic + safety + procedural (CL AC 1,2,3)
+        conflicts = _build_conflicts(top_chunks, primary_doc_ids)
 
         # 9 Format Citations for Frontend
         sources = format_citations_frontend(
@@ -888,21 +1008,53 @@ def rag_answer(query: str) -> Dict[str, Any]:
             answer_clean = DEFAULT_NO_RESULTS_MESSAGE
 
         # 11 Conflict Injection
-        if conflicts:
-            conflict_lines = [
-                "- Conflict detected for **'{}'**: found values {}".format(
-                    c["field"], ", ".join(c["conflicting_values"])
+        # 11 Conflict Injection into answer text
+        has_numeric   = bool(conflicts["numeric"])
+        has_semantic  = conflicts["semantic"].get("has_critical") or \
+                        conflicts["semantic"].get("total", 0) > 0
+
+        if has_numeric or has_semantic:
+            conflict_lines    = []
+            resolution_lines  = []
+
+            # Numeric conflicts
+            for c in conflicts["numeric"]:
+                conflict_lines.append(
+                    "- Conflict detected for **'{}'**: found values {}".format(
+                        c["field"], ", ".join(c["conflicting_values"])
+                    )
                 )
-                for c in conflicts
-            ]
-            resolution_lines = [
-                "- **{}**: recommended value based on majority agreement -> **{}**".format(
-                    c["field"], c["recommended_value"]
+                resolution_lines.append(
+                    "- **{}**: recommended value based on majority agreement -> **{}**".format(
+                        c["field"], c["recommended_value"]
+                    )
                 )
-                for c in conflicts
-            ]
+
+            # Semantic / Safety / Procedural conflicts (CL AC 1)
+            seen_conflict_descs: set = set()
+            for c in conflicts["semantic"].get("conflicts", []):
+                desc = c.get("description", "")
+                if desc in seen_conflict_descs:
+                    continue
+                seen_conflict_descs.add(desc)
+                severity = c.get("severity", "").upper()
+                icon     = c.get("visual", {}).get("icon", "⚠️")
+                desc     = c.get("description", "")
+                src_a    = c.get("comparison", {}).get("document_a", {}).get("metadata", {}).get("source", "Doc A")
+                src_b    = c.get("comparison", {}).get("document_b", {}).get("metadata", {}).get("source", "Doc B")
+                conflict_lines.append(
+                    f"- {icon} [{severity}] {desc} (between '{src_a}' and '{src_b}')"
+                )
+
+            # Resolutions from authority ranking (CL AC 3)
+            for r in conflicts["resolutions"]:
+                res = r.get("resolution", {})
+                action = res.get("recommended_action", "")
+                if action:
+                    resolution_lines.append(f"- {action}")
+
             conflict_block = (
-                "\n\n WARNING: Conflicting Information Detected\n\n"
+                "\n\n⚠️ WARNING: Conflicting Information Detected\n\n"
                 + "\n".join(conflict_lines)
                 + "\n\nRecommended resolutions:\n"
                 + "\n".join(resolution_lines)
@@ -913,7 +1065,7 @@ def rag_answer(query: str) -> Dict[str, Any]:
         heuristic_score = _calculate_confidence(
             answer=answer_clean,
             sources=sources,
-            conflicts=conflicts,
+            conflicts=conflicts["numeric"],  # expects a list
         )
         llm_conf = _llm_confidence_using_scores(
             query=q,
