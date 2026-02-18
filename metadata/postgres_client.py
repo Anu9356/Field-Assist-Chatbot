@@ -1,35 +1,96 @@
 # metadata/postgres_client.py
 import os
 import json
+from contextlib import contextmanager
 from typing import Any, Dict, List, Optional
-from typing import List
 import psycopg2
 from psycopg2.extras import RealDictCursor
+from psycopg2 import pool as psycopg2_pool
 
 from api.logger import get_logger
 
 logger = get_logger("metadata.postgres")
 
 
-def _conn():
-    dsn = os.getenv("POSTGRES_URL")
+# --------------------------------------------------
+# Connection — build DSN from POSTGRES_URL or parts
+# --------------------------------------------------
+# FIX 1: Build DSN once at import time so env vars are resolved immediately.
+#         The original code called os.getenv() inside _conn() on every query,
+#         which meant if POSTGRES_URL wasn't loaded yet at startup the function
+#         silently fell through to host="postgres" (Docker service name default)
+#         even when running locally.
+#
+# FIX 2: Use a SimpleConnectionPool (min=1, max=10) so we reuse connections
+#         instead of opening a new TCP connection on every single DB call.
+#
+# FIX 3: _conn() is now a @contextmanager that explicitly closes/returns the
+#         connection after use. psycopg2.connect() used as `with ... as conn:`
+#         only provides transaction semantics — it does NOT close the connection,
+#         which was leaking one connection per query.
+
+def _build_dsn() -> str:
+    """
+    Build a DSN string from environment variables.
+    Priority: POSTGRES_URL > individual POSTGRES_HOST/PORT/DB/USER/PASSWORD vars.
+    Default host is 'localhost' (safe for local dev).
+    Use 'postgres' only when explicitly set via POSTGRES_HOST for Docker deployments.
+    """
+    dsn = os.getenv("POSTGRES_URL", "").strip()
     if dsn:
-        return psycopg2.connect(dsn)
+        return dsn
 
-    host = os.getenv("POSTGRES_HOST", "postgres")
-    port = int(os.getenv("POSTGRES_PORT", "5432"))
-    db = os.getenv("POSTGRES_DB", "ragdb")
+    host = os.getenv("POSTGRES_HOST", "localhost")   # FIX: was "postgres" — wrong default for local dev
+    port = os.getenv("POSTGRES_PORT", "5432")
+    db   = os.getenv("POSTGRES_DB",   "ragdb")
     user = os.getenv("POSTGRES_USER", "raguser")
-    pwd = os.getenv("POSTGRES_PASSWORD", "ragpassword")
+    pwd  = os.getenv("POSTGRES_PASSWORD", "ragpassword")
 
-    return psycopg2.connect(
-        host=host,
-        port=port,
-        dbname=db,
-        user=user,
-        password=pwd,
-    )
+    return f"postgresql://{user}:{pwd}@{host}:{port}/{db}"
 
+
+# Build DSN once at module load time
+_DSN: str = _build_dsn()
+
+# Lazy-initialised connection pool (created on first use)
+_pool: Optional[psycopg2_pool.SimpleConnectionPool] = None
+
+
+def _get_pool() -> psycopg2_pool.SimpleConnectionPool:
+    global _pool
+    if _pool is None:
+        logger.info("Initialising Postgres connection pool", extra={"dsn_host": _DSN.split("@")[-1]})
+        _pool = psycopg2_pool.SimpleConnectionPool(minconn=1, maxconn=10, dsn=_DSN)
+    return _pool
+
+
+@contextmanager
+def _conn():
+    """
+    Context manager that checks out a connection from the pool,
+    commits on success, rolls back on error, and always returns
+    the connection to the pool on exit.
+
+    Usage (unchanged from original):
+        with _conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(...)
+    """
+    pool = _get_pool()
+    conn = pool.getconn()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        pool.putconn(conn)
+
+
+# --------------------------------------------------
+# Schema Init
+# --------------------------------------------------
 
 def init_metadata_table():
     ddl_create = """
@@ -71,7 +132,6 @@ def init_metadata_table():
     ON chunk_metadata
     USING GIN (to_tsvector('english', chunk_text));
     """
-
 
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -276,12 +336,14 @@ def write_dead_letter(
             cur.execute(q1, (error, payload_json, event_id))
             cur.execute(q2, (event_id, bucket, object_key, etag, error, payload_json))
 
+
 def cleanup_old_events(days: int = 30) -> int:
     q = "DELETE FROM ingestion_events WHERE created_at < NOW() - (%s || ' days')::interval;"
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(q, (str(days),))
             return cur.rowcount
+
 
 def delete_by_object_key(object_key: str) -> List[str]:
     q_select = "SELECT content_hash FROM chunk_metadata WHERE object_key=%s;"
@@ -297,7 +359,8 @@ def delete_by_object_key(object_key: str) -> List[str]:
 
     logger.info("Deleted document metadata by object_key", extra={"object_key": object_key, "chunks": len(hashes)})
     return hashes
-       
+
+
 def keyword_search_chunks(
     query: str,
     limit: int = 40,
@@ -308,7 +371,6 @@ def keyword_search_chunks(
     Postgres full-text fallback (BM25-ish ranking via ts_rank_cd).
     Returns rows including chunk_text + bm25_score.
     """
-
     q = (query or "").strip()
     if not q:
         return []
@@ -316,7 +378,6 @@ def keyword_search_chunks(
     where = []
     params: List[Any] = []
 
-    # Optional filters
     if object_key:
         where.append("object_key = %s")
         params.append(object_key)
@@ -325,7 +386,6 @@ def keyword_search_chunks(
         where.append("document_name = %s")
         params.append(document_name)
 
-    # FTS match
     where.append("to_tsvector('english', chunk_text) @@ websearch_to_tsquery('english', %s)")
     params.append(q)
 
@@ -355,7 +415,6 @@ def keyword_search_chunks(
     LIMIT %s;
     """
 
-    # NOTE: websearch_to_tsquery used twice => add query again
     params2 = [q] + params + [int(limit)]
 
     try:
@@ -366,7 +425,7 @@ def keyword_search_chunks(
     except Exception:
         logger.warning("Postgres FTS search failed; trying ILIKE fallback", exc_info=True)
 
-    # ILIKE fallback (slower but robust)
+    # ILIKE fallback
     sql2_where = []
     params3: List[Any] = []
 
@@ -416,78 +475,75 @@ def keyword_search_chunks(
 
 def init_extended_schema():
     ddl_documents = """
-        CREATE TABLE IF NOT EXISTS documents (
-            document_id TEXT PRIMARY KEY,
-            document_name TEXT,
-            bucket TEXT,
-            object_key TEXT,
-            etag TEXT,
-            domain TEXT,
-            created_at TIMESTAMPTZ DEFAULT NOW(),
-            updated_at TIMESTAMPTZ DEFAULT NOW()
-        );
-        """
-
+    CREATE TABLE IF NOT EXISTS documents (
+        document_id TEXT PRIMARY KEY,
+        document_name TEXT,
+        bucket TEXT,
+        object_key TEXT,
+        etag TEXT,
+        domain TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    """
 
     ddl_alter_chunk = """
-        -- Remove document_type if exists
-        DO $$
-        BEGIN
-            IF EXISTS (SELECT 1 FROM information_schema.columns 
-                    WHERE table_name='chunk_metadata' AND column_name='document_type') THEN
-                ALTER TABLE chunk_metadata DROP COLUMN document_type;
-            END IF;
-        END$$;
+    DO $$
+    BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_name='chunk_metadata' AND column_name='document_type') THEN
+            ALTER TABLE chunk_metadata DROP COLUMN document_type;
+        END IF;
+    END$$;
 
-        -- Ensure domain exists
-        ALTER TABLE chunk_metadata
-            ADD COLUMN IF NOT EXISTS domain TEXT;
-        """
+    ALTER TABLE chunk_metadata
+        ADD COLUMN IF NOT EXISTS domain TEXT;
+    """
+
     ddl_equipment = """
-        CREATE TABLE IF NOT EXISTS equipment (
-            equipment_id SERIAL PRIMARY KEY,
-            equipment_name TEXT UNIQUE NOT NULL,
-            created_at TIMESTAMPTZ DEFAULT NOW()
-        );
+    CREATE TABLE IF NOT EXISTS equipment (
+        equipment_id SERIAL PRIMARY KEY,
+        equipment_name TEXT UNIQUE NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    );
     """
 
     ddl_document_equipment = """
-        CREATE TABLE IF NOT EXISTS document_equipment (
-            document_id TEXT NOT NULL,
-            equipment_id INT NOT NULL,
-            created_at TIMESTAMPTZ DEFAULT NOW(),
-            PRIMARY KEY (document_id, equipment_id),
-            FOREIGN KEY (document_id) REFERENCES documents(document_id) ON DELETE CASCADE,
-            FOREIGN KEY (equipment_id) REFERENCES equipment(equipment_id) ON DELETE CASCADE
-        );
+    CREATE TABLE IF NOT EXISTS document_equipment (
+        document_id TEXT NOT NULL,
+        equipment_id INT NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (document_id, equipment_id),
+        FOREIGN KEY (document_id) REFERENCES documents(document_id) ON DELETE CASCADE,
+        FOREIGN KEY (equipment_id) REFERENCES equipment(equipment_id) ON DELETE CASCADE
+    );
     """
 
     ddl_equipment_indexes = """
-        CREATE INDEX IF NOT EXISTS idx_equipment_name
-            ON equipment(equipment_name);
+    CREATE INDEX IF NOT EXISTS idx_equipment_name
+        ON equipment(equipment_name);
 
-        CREATE INDEX IF NOT EXISTS idx_document_equipment_doc
-            ON document_equipment(document_id);
+    CREATE INDEX IF NOT EXISTS idx_document_equipment_doc
+        ON document_equipment(document_id);
 
-        CREATE INDEX IF NOT EXISTS idx_document_equipment_eq
-            ON document_equipment(equipment_id);
+    CREATE INDEX IF NOT EXISTS idx_document_equipment_eq
+        ON document_equipment(equipment_id);
     """
+
     ddl_document_relationships = """
-        CREATE TABLE IF NOT EXISTS document_relationships (
-            id SERIAL PRIMARY KEY,
-            source_document_id TEXT NOT NULL,
-            target_document_id TEXT NOT NULL,
-            relationship_type TEXT NOT NULL,
-            equipment_id INT NOT NULL,
-            created_at TIMESTAMPTZ DEFAULT NOW(),
-            UNIQUE(source_document_id, target_document_id, relationship_type, equipment_id),
-            FOREIGN KEY (source_document_id) REFERENCES documents(document_id) ON DELETE CASCADE,
-            FOREIGN KEY (target_document_id) REFERENCES documents(document_id) ON DELETE CASCADE,
-            FOREIGN KEY (equipment_id) REFERENCES equipment(equipment_id) ON DELETE CASCADE
-        );
+    CREATE TABLE IF NOT EXISTS document_relationships (
+        id SERIAL PRIMARY KEY,
+        source_document_id TEXT NOT NULL,
+        target_document_id TEXT NOT NULL,
+        relationship_type TEXT NOT NULL,
+        equipment_id INT NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        UNIQUE(source_document_id, target_document_id, relationship_type, equipment_id),
+        FOREIGN KEY (source_document_id) REFERENCES documents(document_id) ON DELETE CASCADE,
+        FOREIGN KEY (target_document_id) REFERENCES documents(document_id) ON DELETE CASCADE,
+        FOREIGN KEY (equipment_id) REFERENCES equipment(equipment_id) ON DELETE CASCADE
+    );
     """
-
-
 
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -500,7 +556,7 @@ def init_extended_schema():
 
     logger.info("extended document schema ensured")
 
-    
+
 def insert_document(
     document_id: str,
     document_name: str,
@@ -526,33 +582,28 @@ def insert_document(
 
     with _conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                q,
-                {
-                    "document_id": document_id,
-                    "document_name": document_name,
-                    "bucket": bucket,
-                    "object_key": object_key,
-                    "etag": etag,
-                    "domain": domain,
-                }
-            )
-    logger.info("Document metadata inserted/updated", extra={"document_id": document_id})
+            cur.execute(q, {
+                "document_id": document_id,
+                "document_name": document_name,
+                "bucket": bucket,
+                "object_key": object_key,
+                "etag": etag,
+                "domain": domain,
+            })
 
+    logger.info("Document metadata inserted/updated", extra={"document_id": document_id})
 
 
 def fetch_related_document_ids(document_ids: List[str]) -> List[str]:
     """
     Fetch documents related via relationship graph.
-    Treated as bidirectional graph.
+    Treated as bidirectional: walks both source and target edges.
     """
-
     if not document_ids:
         return []
 
     with _conn() as conn:
         with conn.cursor() as cur:
-
             cur.execute(
                 """
                 SELECT DISTINCT
@@ -567,16 +618,13 @@ def fetch_related_document_ids(document_ids: List[str]) -> List[str]:
                 """,
                 (document_ids, document_ids, document_ids)
             )
-
             rows = cur.fetchall()
 
     return [r[0] for r in rows if r[0] not in document_ids]
 
 
 def fetch_domains_by_document_ids(document_ids: List[str]) -> Dict[str, str]:
-    """
-    Returns mapping: document_id -> domain
-    """
+    """Returns mapping: document_id -> domain"""
     if not document_ids:
         return {}
 
@@ -592,4 +640,3 @@ def fetch_domains_by_document_ids(document_ids: List[str]) -> Dict[str, str]:
             rows = cur.fetchall()
 
     return {row[0]: row[1] for row in rows}
-

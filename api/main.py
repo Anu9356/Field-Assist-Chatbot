@@ -11,6 +11,13 @@ from fastapi import FastAPI, Request, HTTPException, BackgroundTasks, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from dotenv import load_dotenv
+from pathlib import Path
+
+# Explicit path so .env is always found regardless of where uvicorn is launched from
+# api/main.py → parent = api/ → parent = field-assist/ (project root)
+_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+load_dotenv(_ENV_PATH)
 from api.logger import get_logger
 from config import MINIO_BUCKET
 

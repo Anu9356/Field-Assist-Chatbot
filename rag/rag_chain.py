@@ -4,21 +4,18 @@ import os
 import re
 import time
 
-from typing import List, Dict
-# from transformers import pipeline
 from typing import Dict, Any, List, Optional
 
 from api.logger import get_logger
 
-# LLM (your grok client)
+# LLM — single import covers both plain-text and JSON modes
 from llm.grok_client import ask_grok, ask_grok_json
 
-
-# Retrieval + reranker (your files)
+# Retrieval + reranker
 from retrieval.retriever import hybrid_retrieve
 from retrieval.reranker import rerank
 
-# Intent
+# Intent routing
 from rag.query_intent import (
     detect_intent,
     INTENT_FACT,
@@ -32,9 +29,7 @@ from rag.query_intent import (
     INTENT_CLASSIFICATION_APPROVAL,
 )
 
-# Citations formatter (your file)
-from llm.grok_client import ask_grok
-
+# Metadata / storage
 from metadata.postgres_client import (
     fetch_metadata_by_hashes,
     fetch_related_document_ids,
@@ -68,7 +63,7 @@ _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
 
 # --------------------------------------------------
-# Helpers
+# Basic helpers
 # --------------------------------------------------
 
 def _strip_urls(text: str) -> str:
@@ -80,36 +75,66 @@ def _bucket_matches(bucket: Optional[str]) -> bool:
 
 
 def _has_any_citations(answer: str) -> bool:
+    """Check if answer has valid numeric citations like [1], [2], [1][3].
+    Does NOT match literal [N] which the LLM sometimes writes incorrectly."""
     return bool(re.search(r"\[\d+\]", answer or ""))
 
 
+def _remove_contradictory_insufficiency(answer: str) -> str:
+    """
+    Remove the 'Insufficient information...' sentence when the answer already
+    contains other cited sentences. The LLM sometimes appends it as a hedge
+    even after providing a valid cited answer.
+
+    Works on single-line prose (typical LLM output) and multi-line answers.
+    If the insufficiency message is the ONLY content, it is preserved.
+    """
+    if not answer:
+        return answer
+
+    INSUFF_RE = re.compile(r"[Ii]nsufficient information", re.IGNORECASE)
+    # Match valid numeric citations [1], [2], [1][3] — NOT literal [N]
+    CITE_RE   = re.compile(r"\[\d+\]")
+
+    # Split into individual sentences on sentence-ending punctuation
+    sentences = re.split(r"(?<=[.!?])\s+", answer.strip())
+
+    # Find cited sentences that are NOT the insufficiency sentence
+    cited_non_insuff = [
+        s for s in sentences
+        if CITE_RE.search(s) and not INSUFF_RE.search(s)
+    ]
+
+    # Only strip when real cited content exists — otherwise keep the message
+    if cited_non_insuff:
+        kept = [s for s in sentences if not INSUFF_RE.search(s)]
+        cleaned = " ".join(kept).strip()
+        return cleaned if cleaned else answer
+
+    return answer
+
 def _remove_non_cited_sentences(answer: str) -> str:
     """
-    Remove sentences that do not contain citation markers like [1], [2].
-    Also handles bullet/list lines so uncited list items are dropped.
+    Remove lines/sentences that contain no citation marker [N].
+    Preserves blank lines that separate paragraphs.
     """
     if not answer:
         return ""
 
-    # Normalise line endings
     answer = answer.replace("\r\n", "\n").replace("\r", "\n")
 
     kept_lines = []
     for line in answer.split("\n"):
         stripped = line.strip()
         if not stripped:
-            # Preserve blank lines that separate paragraphs
             kept_lines.append("")
             continue
-
-        # If the line contains a citation marker keep it as-is
         if re.search(r"\[\d+\]", stripped):
             kept_lines.append(line)
-            # If it's a paragraph (not a list item), also split on sentence boundaries
-        # Drop lines without any citation marker
+        # lines with no citation are silently dropped
 
-    # Collapse multiple consecutive blank lines to one
-    result_lines = []
+    # Collapse consecutive blank lines
+    result_lines: List[str] = []
     prev_blank = False
     for ln in kept_lines:
         if ln.strip() == "":
@@ -129,35 +154,49 @@ def _remove_non_cited_sentences(answer: str) -> str:
 
 def _build_context_with_refs(chunks: List[dict], max_chars: int):
     """
-    Build context string with citations and compute contribution per chunk.
-    Returns:
-        context_str: str
-        contribution_map: Dict[content_hash, contribution_percentage]
+    Build numbered context string and compute per-chunk contribution %.
+    Each chunk is labelled with [N] and its source document name so the
+    LLM can produce accurate per-source citations.
+    Returns (context_str, contribution_map).
     """
-    parts = []
+    parts: List[str] = []
     total_chars = 0
     idx = 1
-    char_counts = {}
+    char_counts: Dict[str, int] = {}
 
     for ch in chunks:
-        text = (ch.get("payload", {}).get("text") or ch.get("text") or "").strip()
+        payload = ch.get("payload", {})
+        text = (payload.get("text") or ch.get("text") or "").strip()
         if not text:
             continue
 
-        piece = f"{text}\n[{idx}]"
+        # Include doc name + page in the chunk header so the LLM knows
+        # exactly which source each [N] reference belongs to.
+        doc_name = (
+            payload.get("document_name")
+            or payload.get("object_key")
+            or payload.get("doc_key")
+            or "Unknown"
+        )
+        page = payload.get("page_number")
+        page_str = f" p.{page}" if page is not None else ""
+        header = f"[{idx}] SOURCE: {doc_name}{page_str}"
+        piece = f"{header}\n{text}"
+
         if total_chars + len(piece) > max_chars:
             break
 
         parts.append(piece)
-        ch_hash = ch.get("payload", {}).get("content_hash") or ch.get("content_hash")
+        ch_hash = payload.get("content_hash") or ch.get("content_hash")
         char_counts[ch_hash] = char_counts.get(ch_hash, 0) + len(piece)
         total_chars += len(piece)
         idx += 1
 
-    # Compute contribution %
-    contribution_map = {
-        h: round(c / total_chars * 100, 2) for h, c in char_counts.items()
-    } if total_chars > 0 else {}
+    contribution_map = (
+        {h: round(c / total_chars * 100, 2) for h, c in char_counts.items()}
+        if total_chars > 0
+        else {}
+    )
 
     return "\n\n".join(parts), contribution_map
 
@@ -168,36 +207,27 @@ def _build_context_with_refs(chunks: List[dict], max_chars: int):
 
 def _detect_numeric_conflicts(chunks: List[dict], top_doc_ids: Optional[set] = None):
     """
-    Detect conflicts only for important engineering fields.
+    Detect engineering-value conflicts across primary documents only.
 
-    Key improvements over the original:
-    1. Only considers chunks that belong to the primary retrieved documents
-       (top_doc_ids). This prevents values from loosely related/expanded
-       documents (e.g. a substation manual pulled in by graph expansion)
-       from being flagged as conflicts against values in the query-focused docs.
-    2. Requires a minimum of 2 *distinct documents* to report a conflict.
-       The same value appearing on multiple pages of the same doc is NOT a
-       conflict.
-    3. Malformed regex captures like "000 v" (from "500,000 V") are filtered
-       out by enforcing a reasonable numeric range per field.
+    Guards:
+    1. Only chunks whose document_id is in top_doc_ids (pre-expansion primary set).
+    2. A conflict requires >=2 distinct document_ids — same doc on multiple pages is NOT a conflict.
+    3. Numeric range filters block malformed captures (e.g. "000 v" from "500,000 V").
     """
-
     FIELD_PATTERNS = {
-        "torque":    (r"(\d+(?:\.\d+)?)\s*(Nm|N·m)",          0.1,   5000),
-        "voltage":   (r"(\d+(?:[.,]\d+)?)\s*(kV|V)\b",        1,     1000),   # volts only 1-1000 V, kV handled separately
-        "voltage_kv":(r"(\d+(?:[.,]\d+)?)\s*(kV)\b",          0.1,   500),
-        "current":   (r"(\d+(?:\.\d+)?)\s*(A|Amp|Amps)\b",    0.1,   10000),
-        "pressure":  (r"(\d+(?:\.\d+)?)\s*(bar|psi)\b",       0.01,  5000),
+        "torque":      (r"(\d+(?:\.\d+)?)\s*(Nm|N\u00b7m)",    0.1,   5000),
+        "voltage":     (r"(\d+(?:[.,]\d+)?)\s*(V)\b",           1,     1000),
+        "voltage_kv":  (r"(\d+(?:[.,]\d+)?)\s*(kV)\b",          0.1,   500),
+        "current":     (r"(\d+(?:\.\d+)?)\s*(A|Amp|Amps)\b",    0.1,   10000),
+        "pressure":    (r"(\d+(?:\.\d+)?)\s*(bar|psi)\b",       0.01,  5000),
     }
 
-    # field → { normalised_value_string → set of document_ids that show it }
     field_value_docs: Dict[str, Dict[str, set]] = {}
 
     for ch in chunks:
         payload = ch.get("payload", {})
         doc_id = payload.get("document_id") or ch.get("document_id")
 
-        # ── Filter: only primary documents ──────────────────────────────────
         if top_doc_ids and doc_id not in top_doc_ids:
             continue
 
@@ -206,53 +236,96 @@ def _detect_numeric_conflicts(chunks: List[dict], top_doc_ids: Optional[set] = N
             continue
 
         for field, (pattern, min_val, max_val) in FIELD_PATTERNS.items():
-            matches = re.findall(pattern, text, re.IGNORECASE)
-
-            for match in matches:
-                raw_num  = match[0].replace(",", "")   # handle "500,000"
+            for match in re.findall(pattern, text, re.IGNORECASE):
+                raw_num = match[0].replace(",", "")
                 raw_unit = match[1]
-
                 try:
                     num = float(raw_num)
                 except ValueError:
                     continue
-
-                # ── Filter: sanity-check numeric range ──────────────────────
                 if not (min_val <= num <= max_val):
                     continue
 
                 normalised = f"{raw_num} {raw_unit}"
-
-                if field not in field_value_docs:
-                    field_value_docs[field] = {}
-
-                if normalised not in field_value_docs[field]:
-                    field_value_docs[field][normalised] = set()
-
+                field_value_docs.setdefault(field, {})
+                field_value_docs[field].setdefault(normalised, set())
                 if doc_id:
                     field_value_docs[field][normalised].add(doc_id)
 
     conflicts = []
-
     for field, values_dict in field_value_docs.items():
-        # Only a conflict when ≥2 distinct values appear AND they come from
-        # at least 2 different source documents in total.
         if len(values_dict) <= 1:
             continue
 
-        all_doc_ids = set()
+        all_doc_ids: set = set()
         for doc_set in values_dict.values():
             all_doc_ids |= doc_set
 
         if len(all_doc_ids) < 2:
-            # All values come from the same document — not a real conflict
             continue
 
-        # Recommended value = value seen in the most documents
-        recommended = max(
-            values_dict.items(), key=lambda x: len(x[1])
-        )[0]
+        # Guard: skip if the conflicting values come from documents that are
+        # clearly about different equipment families.
+        # We detect this by checking if the document names share no common
+        # meaningful token (e.g. "Substation" vs "HVAC" → different families).
+        # Collect doc names for each value.
+        value_doc_names: Dict[str, set] = {}
+        for ch in chunks:
+            payload = ch.get("payload", {})
+            doc_id = payload.get("document_id") or ch.get("document_id")
+            doc_name = (
+                payload.get("document_name")
+                or payload.get("object_key")
+                or ""
+            ).lower()
+            text = (payload.get("text") or ch.get("text") or "").strip()
+            for val in values_dict:
+                num_part = val.split()[0]
+                unit_part = val.split()[1] if len(val.split()) > 1 else ""
+                pattern = re.compile(
+                    r"\b" + re.escape(num_part) + r"\s*" + re.escape(unit_part) + r"\b",
+                    re.IGNORECASE
+                )
+                if pattern.search(text) and doc_id:
+                    value_doc_names.setdefault(val, set())
+                    value_doc_names[val].add(doc_name)
 
+        # Extract equipment-family tokens from doc names (words > 3 chars,
+        # excluding generic words like "manual", "equipment", "procedures")
+        GENERIC = {"manual", "equipment", "procedures", "documents", "work",
+                   "orders", "safety", "procedure", "version", "pages"}
+
+        def _family_tokens(names: set) -> set:
+            tokens = set()
+            for n in names:
+                for w in re.split(r"[\W_]+", n):
+                    w = w.lower().strip()
+                    if len(w) > 3 and w not in GENERIC and not w.isdigit():
+                        tokens.add(w)
+            return tokens
+
+        # If every pair of values has ZERO shared family tokens → different
+        # equipment families → not a real conflict, skip it.
+        value_list = list(value_doc_names.keys())
+        cross_family = False
+        for i in range(len(value_list)):
+            for j in range(i + 1, len(value_list)):
+                tokens_i = _family_tokens(value_doc_names.get(value_list[i], set()))
+                tokens_j = _family_tokens(value_doc_names.get(value_list[j], set()))
+                if tokens_i and tokens_j and tokens_i.isdisjoint(tokens_j):
+                    cross_family = True
+                    break
+            if cross_family:
+                break
+
+        if cross_family:
+            logger.debug(
+                "Skipping cross-family conflict",
+                extra={"field": field, "values": list(values_dict.keys())},
+            )
+            continue
+
+        recommended = max(values_dict.items(), key=lambda x: len(x[1]))[0]
         conflicts.append({
             "field": field,
             "conflicting_values": list(values_dict.keys()),
@@ -263,7 +336,7 @@ def _detect_numeric_conflicts(chunks: List[dict], top_doc_ids: Optional[set] = N
 
 
 # --------------------------------------------------
-# Confidence
+# Heuristic Confidence
 # --------------------------------------------------
 
 def _calculate_confidence(
@@ -271,53 +344,35 @@ def _calculate_confidence(
     sources: List[Dict[str, Any]],
     conflicts: List[Dict[str, Any]],
 ) -> float:
+    """
+    Heuristic confidence score in [0.05, 1.0].
 
+    Components:
+    - source_strength    : sum of contribution% / 100, capped at 0.90
+    - citation_adjustment: +0.05 if cited, -0.20 if uncited
+    - length_penalty     : -0.10 if answer < 50 words (LLM self-censored)
+    - conflict_penalty   : -0.15 per conflict, max -0.40
+    """
     if not answer or answer.startswith("Insufficient information"):
         return 0.10
-
     if not sources:
         return 0.20
 
-    n = len(sources or [])
-    if n <= 2:
-        return 0.55
-    if n <= 4:
-        return 0.75
-    return 0.85
+    source_strength = min(
+        sum(float(s.get("contribution_percentage", 0)) for s in sources) / 100.0,
+        0.90,
+    )
+    citation_adjustment = 0.05 if _has_any_citations(answer) else -0.20
+    length_penalty = 0.10 if len(answer.split()) < 50 else 0.0
+    conflict_penalty = min(0.15 * len(conflicts), 0.4) if conflicts else 0.0
+
+    confidence = source_strength + citation_adjustment - length_penalty - conflict_penalty
+    return round(max(min(confidence, 1.0), 0.05), 2)
 
 
 # --------------------------------------------------
-# Highlight PDF
+# LLM-evaluated Confidence
 # --------------------------------------------------
-
-# def _try_make_highlighted_pdf_for_top_source(sources: List[dict]) -> Optional[str]:
-#     if not sources:
-#         return None
-
-#     top = sources[0]
-#     bucket = top.get("bucket")
-#     object_key = top.get("object_key")
-#     page_number = top.get("page_number")
-
-#     if not bucket or not object_key or not page_number:
-#         return None
-
-#     if not _bucket_matches(bucket):
-#         return None
-
-#     try:
-#         local_pdf = download_object(bucket, object_key)
-#         chunk_text = top.get("preview_text") or ""
-#         out_pdf, hits = highlight_pdf_page(local_pdf, int(page_number), chunk_text)
-
-#         if hits <= 0:
-#             return None
-
-#         safe_name = os.path.basename(object_key).replace(" ", "_")
-#         highlight_key = f"{HIGHLIGHT_PREFIX}{safe_name}.highlighted.p{page_number}.pdf"
-
-#         upload_file(bucket, highlight_key, out_pdf, content_type="application/pdf")
-#         return presigned_get_url(bucket, highlight_key, expiry_seconds=HIGHLIGHT_URL_EXPIRY)
 
 def _label_from_score(score: float) -> str:
     try:
@@ -349,14 +404,12 @@ def _llm_confidence_using_scores(
     top_chunks: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """
-    LLM generates confidence using:
-    - evidence support from CONTEXT
-    - retrieval signals (rerank_score, vector_score) as hints only
+    Ask the LLM to evaluate how well the answer is supported by the context.
+    Rerank/vector scores are passed as weak hints only.
     """
     ans = (answer or "").strip()
 
-    # Hard rule: "insufficient" must be low
-    if ans == "Insufficient information in the available documents.":
+    if ans == DEFAULT_NO_RESULTS_MESSAGE:
         return {
             "confidence_score": 0.10,
             "confidence_label": "LOW",
@@ -364,20 +417,10 @@ def _llm_confidence_using_scores(
             "evidence_refs": [],
         }
 
-    # Build a compact evidence summary from reranker/retriever signals
-    briefs = []
-    for i, c in enumerate(top_chunks or [], start=1):
-        b = _chunk_meta_brief(c)
-        briefs.append(
-            {
-                "ref": f"[{i}]",
-                "rerank_score": b["rerank_score"],
-                "vector_score": b["vector_score"],
-                "doc": b["doc"],
-                "page": b["page"],
-                "section": b["section"],
-            }
-        )
+    briefs = [
+        {"ref": f"[{i}]", **_chunk_meta_brief(c)}
+        for i, c in enumerate(top_chunks or [], start=1)
+    ]
 
     prompt = f"""
 Return ONLY a valid JSON object.
@@ -393,7 +436,7 @@ Rules:
 - LOW if weak/no support.
 - confidence_score must be in [0.0, 1.0]
 - confidence_label must be one of: LOW, MEDIUM, HIGH
-- evidence_refs must be a list of context refs that support the answer, e.g. ["[1]", "[3]"]
+- evidence_refs: list of context refs supporting the answer, e.g. ["[1]", "[3]"]
 - confidence_reason: one short sentence (<= 20 words)
 
 QUESTION:
@@ -415,9 +458,7 @@ confidence_score, confidence_label, confidence_reason, evidence_refs
     try:
         obj = ask_grok_json(prompt=prompt, temperature=0.0, max_tokens=220)
 
-        score = float(obj.get("confidence_score", 0.0))
-        score = max(0.0, min(1.0, score))
-
+        score = round(max(0.0, min(1.0, float(obj.get("confidence_score", 0.0)))), 2)
         label = (obj.get("confidence_label") or _label_from_score(score)).strip().upper()
         if label not in ("LOW", "MEDIUM", "HIGH"):
             label = _label_from_score(score)
@@ -428,13 +469,14 @@ confidence_score, confidence_label, confidence_reason, evidence_refs
             refs = []
 
         return {
-            "confidence_score": round(score, 2),
+            "confidence_score": score,
             "confidence_label": label,
             "confidence_reason": reason or "Confidence based on evidence support in retrieved context.",
             "evidence_refs": refs[:6],
         }
+
     except Exception:
-        # If JSON mode fails, fail-safe low-medium (don’t lie)
+        logger.exception("LLM confidence evaluation failed; using heuristic fallback")
         return {
             "confidence_score": 0.45,
             "confidence_label": "MEDIUM",
@@ -443,16 +485,234 @@ confidence_score, confidence_label, confidence_reason, evidence_refs
         }
 
 
+# --------------------------------------------------
+# LLM wrapper
+# --------------------------------------------------
+
 def _llm(prompt: str, temperature: float = 0.2, max_tokens: int = 512) -> str:
-    """
-    Small wrapper so rag_chain uses your existing Grok client consistently.
-    """
+    """Thin wrapper so rag_chain calls ask_grok consistently."""
     return ask_grok(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
 
 
-def rag_answer(query: str, top_k: int = 6, debug: bool = False) -> Dict[str, Any]:
-        logger.exception("Highlighting failed")
-        return None
+# --------------------------------------------------
+# Intent-routed answer generators
+# --------------------------------------------------
+
+def _strict_answer(query: str, context: str) -> str:
+    """
+    Default answer path: thorough cited prose, no bullet points.
+    Every sentence must end with a citation marker [N].
+    """
+    prompt = f"""
+You are a precise technical assistant. Answer using ONLY the numbered context passages below.
+
+The context is formatted as:
+  [N] SOURCE: <document name> p.<page>
+  <passage text>
+
+STRICT RULES:
+1. Write a thorough, complete answer — cover ALL relevant details that relate to the question.
+2. Write in plain prose sentences only — NO bullet points, NO numbered lists, NO markdown headers.
+3. Every sentence MUST end with citation numbers like [1], [2], [1][3].
+   DO NOT write [N] literally — use the actual source number from the context.
+   Example: "The pump operates at 415V [2]." or "PPE includes gloves and goggles [1][3]."
+   A sentence without a citation will be removed — always include one.
+4. Use DIFFERENT [N] numbers for facts from DIFFERENT passages. Do not cite [1] for everything.
+5. Only cite passages that are about the SAME equipment or topic as the question.
+   Do NOT mix facts from passages about different equipment types.
+6. If the context does not contain enough information, reply with exactly:
+   Insufficient information in the available documents.
+
+Context:
+{context}
+
+Question:
+{query}
+
+IMPORTANT: Write [1] or [2], NOT the placeholder [N]. Use real passage numbers.
+
+Answer (thorough cited prose — cite using actual numbers like [1], [2], or [1][2], NOT the letter N):""".strip()
+
+    return _llm(prompt, temperature=0.1, max_tokens=512)
+
+
+def _count_total_answer(query: str, context: str) -> str:
+    """Answer path for count / total / how-many queries."""
+    prompt = f"""
+You are answering a "how many / total / count" question strictly from the provided context.
+
+The context passages are labelled [N] SOURCE: <document> p.<page>.
+
+Rules:
+- Count ONLY items explicitly listed in the context.
+- Do NOT infer missing pages or rows.
+- If ambiguous, reply exactly:
+  Insufficient information in the available documents.
+- End your answer sentence with the [N] citation of the passage you counted from.
+
+Context:
+{context}
+
+Question:
+{query}
+
+Answer in one sentence (cite using [1] or [2], NOT [N]):""".strip()
+
+    return _llm(prompt, temperature=0.0, max_tokens=220)
+
+
+def _ppe_answer(query: str, context: str) -> str:
+    """
+    Answer path for PPE / personal protective equipment queries.
+    Focuses on listing all PPE items explicitly stated in the context,
+    with each item cited to its source passage.
+    """
+    prompt = f"""
+You are a precise safety assistant. The user is asking about Personal Protective Equipment (PPE).
+
+The context passages are labelled [N] SOURCE: <document> p.<page>.
+
+STRICT RULES:
+1. List ALL PPE items explicitly mentioned in the relevant context passages.
+2. Write in plain prose sentences only — NO bullet points, NO numbered lists.
+3. Only include PPE from passages that are relevant to the equipment/task in the question.
+4. Every sentence MUST end with citation numbers like [1], [2]. DO NOT write [N] literally.
+5. If multiple passages mention the same PPE, cite all of them e.g. [1][3].
+6. If the context does not contain PPE information, reply with exactly:
+   Insufficient information in the available documents.
+
+Context:
+{context}
+
+Question:
+{query}
+
+IMPORTANT: Write [1] or [2], NOT the placeholder [N]. Use real passage numbers.
+
+Answer (cite using actual numbers like [1] or [2][3], NOT [N]):""".strip()
+
+    return _llm(prompt, temperature=0.1, max_tokens=512)
+
+
+def _safety_policy_answer(query: str, context: str) -> str:
+    """
+    Answer path for safety policy / procedure queries.
+    Emphasises citing the specific procedure document and section.
+    """
+    prompt = f"""
+You are a precise safety compliance assistant. The user is asking about a safety policy or procedure.
+
+The context passages are labelled [N] SOURCE: <document> p.<page>.
+
+STRICT RULES:
+1. Write a thorough answer covering ALL safety steps, warnings, and requirements in the relevant passages.
+2. Write in plain prose sentences only — NO bullet points, NO numbered lists, NO markdown headers.
+3. Only use passages that relate to the specific equipment or procedure in the question.
+4. Every sentence MUST end with citation numbers like [1], [2]. DO NOT write [N] literally.
+5. Explicitly name the document and section when referencing a policy, e.g. "According to [2]...".
+6. If the context does not contain enough information, reply with exactly:
+   Insufficient information in the available documents.
+
+Context:
+{context}
+
+Question:
+{query}
+
+IMPORTANT: Write [1] or [2], NOT the placeholder [N]. Use real passage numbers.
+
+Answer (cite using actual numbers like [1] or [2][3], NOT [N]):""".strip()
+
+    return _llm(prompt, temperature=0.1, max_tokens=512)
+
+
+def _standards_answer(query: str, context: str) -> str:
+    """
+    Answer path for regulatory standards / compliance queries.
+    Lists applicable standards with their codes precisely.
+    """
+    prompt = f"""
+You are a precise regulatory compliance assistant. The user is asking about applicable standards or regulations.
+
+The context passages are labelled [N] SOURCE: <document> p.<page>.
+
+STRICT RULES:
+1. List ALL standards, regulations, and codes explicitly mentioned in the relevant context passages.
+2. Write in plain prose sentences only — NO bullet points, NO numbered lists.
+3. Include the full standard code/number exactly as written (e.g. OSHA 29 CFR 1910.269, NFPA 70E).
+4. Every sentence MUST end with citation numbers like [1], [2]. DO NOT write [N] literally.
+5. Only include standards from passages relevant to the equipment/topic in the question.
+6. If the context does not contain standards information, reply with exactly:
+   Insufficient information in the available documents.
+
+Context:
+{context}
+
+Question:
+{query}
+
+IMPORTANT: Write [1] or [2], NOT the placeholder [N]. Use real passage numbers.
+
+Answer (cite using actual numbers like [1] or [2][3], NOT [N]):""".strip()
+
+    return _llm(prompt, temperature=0.0, max_tokens=512)
+
+
+def _env_hazards_answer(query: str, context: str) -> str:
+    """
+    Answer path for environmental / chemical hazard queries.
+    Focuses on hazard identification, exposure risks, and handling precautions.
+    """
+    prompt = f"""
+You are a precise environmental health and safety assistant. The user is asking about environmental or chemical hazards.
+
+The context passages are labelled [N] SOURCE: <document> p.<page>.
+
+STRICT RULES:
+1. Describe ALL hazards, exposure risks, handling precautions, and disposal requirements
+   explicitly mentioned in the relevant context passages.
+2. Write in plain prose sentences only — NO bullet points, NO numbered lists.
+3. Only use passages relevant to the specific hazardous substance or equipment in the question.
+4. Every sentence MUST end with citation numbers like [1], [2]. DO NOT write [N] literally.
+5. If the context does not contain hazard information, reply with exactly:
+   Insufficient information in the available documents.
+
+Context:
+{context}
+
+Question:
+{query}
+
+IMPORTANT: Write [1] or [2], NOT the placeholder [N]. Use real passage numbers.
+
+Answer (cite using actual numbers like [1] or [2][3], NOT [N]):""".strip()
+
+    return _llm(prompt, temperature=0.1, max_tokens=512)
+
+
+# --------------------------------------------------
+# Empty-response helper
+# --------------------------------------------------
+
+def _empty_response(message: str) -> Dict[str, Any]:
+    return {
+        "answer": message,
+        "confidence_score": 0.10,
+        "confidence_label": "LOW",
+        "confidence_reason": message,
+        "evidence_refs": [],
+        "sources": [],
+        "citations": [],
+        "conflicts": [],
+        "highlighted_pdf_url": None,
+        "metadata": {
+            "status": "no_results",
+            "retrieved": 0,
+            "reranked": 0,
+            "cited": 0,
+            "duration_seconds": 0.0,
+        },
+    }
 
 
 # --------------------------------------------------
@@ -462,149 +722,76 @@ def rag_answer(query: str, top_k: int = 6, debug: bool = False) -> Dict[str, Any
 def rag_answer(query: str) -> Dict[str, Any]:
     start_total = time.perf_counter()
 
+    # Guard: empty query
     q = (query or "").strip()
     if not q:
-        return _empty_response("Empty query")
+        return _empty_response("Please provide a question.")
 
-    # 1) intent
-    intent_result = detect_intent(q)
-    intent = intent_result.intent
-
-    logger.info(
-        "Query intent detected",
-        extra={"query": q, "intent": intent, "reason": intent_result.reason},
-    )
-
-    # 2) retrieve + rerank
-    t0 = time.perf_counter()
-
-    candidates = hybrid_retrieve(
-        query=q,
-        limit=max(40, top_k * 8),
-        score_threshold=0.10,
-        diversify_by_document=True,
-        max_per_document=6,
-    )
-
-    # reranker expects each chunk has text in payload or text field (your retriever provides both)
-    top_chunks = rerank(
-        query=q,
-        chunks=candidates,
-        top_k=top_k,
-        return_scores=True,
-        show_progress_bar=False,
-    )
-
-    t_retrieval = round(time.perf_counter() - t0, 3)
-
-    if not top_chunks:
-        return _empty_response("Insufficient information in the available documents.")
-
-    # 3) build context with stable refs [1],[2]...
-    ctx_parts: List[str] = []
-    for i, c in enumerate(top_chunks, start=1):
-        txt = (c.get("text") or (c.get("payload") or {}).get("text") or "").strip()
-        if not txt:
-            continue
-        ctx_parts.append(f"[{i}]\n{txt}")
-
-    context = "\n\n".join(ctx_parts).strip()
-    if not context:
-        return _empty_response("Insufficient information in the available documents.")
-
-    # 4) route
-    t1 = time.perf_counter()
-
-    if intent == INTENT_COUNT_TOTAL:
-        answer_text = _count_total_answer(q, context)
-    else:
-        answer_text = _strict_answer(q, context)
-
-    t_answer = round(time.perf_counter() - t1, 3)
-
-    # 5) citations for UI (presigned URLs)
-    citations = format_citations_frontend(top_chunks)
-
-    conf = _llm_confidence_using_scores(q, context, answer_text, top_chunks)
-
-    out: Dict[str, Any] = {
-        "answer": (answer_text or "").strip(),
-        "citations": citations,
-        "sources": citations,  # backward compatibility
-        "confidence_score": conf["confidence_score"],
-        "confidence_label": conf["confidence_label"],
-        "confidence_reason": conf["confidence_reason"],
-        "evidence_refs": conf.get("evidence_refs", []),
-        "timing": {
-            "total_s": round(time.perf_counter() - start_total, 3),
-            "stages": {"retrieval_s": t_retrieval, "answer_s": t_answer},
-        },
+    result: Dict[str, Any] = {
+        "answer": "",
+        "confidence_score": 0.0,
+        "confidence_label": "LOW",
+        "confidence_reason": "",
+        "evidence_refs": [],
+        "heuristic_confidence_score": 0.0,
+        "sources": [],
+        "citations": [],
+        "conflicts": [],
+        "highlighted_pdf_url": None,
         "metadata": {
             "status": "error",
+            "intent": "",
             "retrieved": 0,
             "reranked": 0,
+            "cited": 0,
             "duration_seconds": 0.0,
         },
     }
 
-    if not query or not query.strip():
-        result["answer"] = "Please provide a question."
-        result["metadata"]["status"] = "invalid_input"
-        return result
-
     try:
-        # --------------------------------------------
-        # 1️⃣ Dense Retrieval
-        # --------------------------------------------
-        candidates = hybrid_retrieve(query, limit=DEFAULT_RETRIEVAL_K)
+        # 0 Intent Detection
+        intent_result = detect_intent(q)
+        intent = intent_result.intent
+        logger.info(
+            "Query intent detected",
+            extra={"query": q, "intent": intent, "reason": intent_result.reason},
+        )
 
+        # 1 Dense Retrieval
+        candidates = hybrid_retrieve(query=q, limit=DEFAULT_RETRIEVAL_K)
         if not candidates:
-            result["answer"] = DEFAULT_NO_RESULTS_MESSAGE
-            result["confidence_score"] = 0.10
-            result["metadata"]["status"] = "no_results"
-            return result
+            return _empty_response(DEFAULT_NO_RESULTS_MESSAGE)
 
-        # --------------------------------------------
-        # 2️⃣ First Rerank
-        # --------------------------------------------
+        result["metadata"]["retrieved"] = len(candidates)
+
+        # 2 First Rerank
         top_chunks = rerank(
-            query=query,
+            query=q,
             chunks=candidates,
             top_k=RERANKER_TOP_K,
             min_score_threshold=RERANKER_MIN_SCORE,
             batch_size=RERANKER_BATCH_SIZE,
             return_scores=True,
         )
-
         if not top_chunks:
-            result["answer"] = DEFAULT_NO_RESULTS_MESSAGE
-            result["confidence_score"] = 0.10
-            result["metadata"]["status"] = "no_results_after_rerank"
-            return result
+            return _empty_response(DEFAULT_NO_RESULTS_MESSAGE)
 
-        # --------------------------------------------
-        # 3️⃣ Relationship Expansion (POST-RERANK)
-        # --------------------------------------------
-        # Capture PRIMARY doc ids NOW (before graph expansion) so that
-        # conflict detection only fires on documents the reranker already
-        # judged relevant to THIS query — not on loosely related docs
-        # pulled in by the relationship graph.
+        # 3 Capture primary doc ids BEFORE graph expansion
+        # This snapshot ensures conflict detection only fires on documents
+        # the reranker judged relevant, not on loosely related expanded docs.
         primary_doc_ids: set = {
             ch.get("payload", {}).get("document_id")
             for ch in top_chunks
             if ch.get("payload", {}).get("document_id")
         }
-        # top_doc_ids is kept as an alias used by the expansion query below
-        top_doc_ids = primary_doc_ids
+        top_doc_ids = primary_doc_ids  # alias used by expansion query below
 
-        related_chunks = []
-
+        # 4 Relationship Graph Expansion
+        related_chunks: List[Dict[str, Any]] = []
         if top_doc_ids:
             related_doc_ids = fetch_related_document_ids(list(top_doc_ids))
-
             if related_doc_ids:
-                query_vector = embed_query(query.strip())
-
+                query_vector = embed_query(q)
                 graph_hits = qdrant_client.search(
                     collection_name=QDRANT_COLLECTION,
                     query_vector=query_vector,
@@ -612,155 +799,165 @@ def rag_answer(query: str) -> Dict[str, Any]:
                     with_payload=True,
                     query_filter={
                         "must": [
-                            {
-                                "key": "document_id",
-                                "match": {"any": related_doc_ids},
-                            }
+                            {"key": "document_id", "match": {"any": related_doc_ids}}
                         ]
                     },
                 )
-
                 for hit in graph_hits:
                     payload = hit.payload or {}
-                    ch = payload.get("content_hash")
-                    if not ch:
+                    ch_hash = payload.get("content_hash")
+                    if not ch_hash:
                         continue
-
                     related_chunks.append({
-                        "content_hash": ch,
+                        "content_hash": ch_hash,
                         "score": float(hit.score) * 0.9,
                         "text": (payload.get("text") or "").strip(),
                         "payload": payload,
                     })
 
-        # --------------------------------------------
-        # 4️⃣ Merge + Deduplicate
-        # --------------------------------------------
+        # 5 Merge, Deduplicate, Second Rerank
         if related_chunks:
             merged = top_chunks + related_chunks
-            unique = {}
+            unique: Dict[str, Any] = {}
             for ch in merged:
                 unique[ch["content_hash"]] = ch
-
-            merged_chunks = list(unique.values())
-
-            # 🔥 SECOND RERANK
             top_chunks = rerank(
-                query=query,
-                chunks=merged_chunks,
+                query=q,
+                chunks=list(unique.values()),
                 top_k=RERANKER_TOP_K,
                 min_score_threshold=RERANKER_MIN_SCORE,
                 batch_size=RERANKER_BATCH_SIZE,
                 return_scores=True,
             )
 
-        # --------------------------------------------
-        # 5️⃣ Metadata Fetch
-        # --------------------------------------------
+        result["metadata"]["reranked"] = len(top_chunks)
+
+        # 6 Metadata Fetch
         content_hashes = [
             ch.get("payload", {}).get("content_hash") or ch.get("content_hash")
             for ch in top_chunks
         ]
-
         metadata_list = fetch_metadata_by_hashes(content_hashes)
         metadata_map = {m["content_hash"]: m for m in metadata_list}
 
-        document_ids = list({
-            m.get("document_id")
-            for m in metadata_list
-            if m.get("document_id")
-        })
-
-        # --------------------------------------------
-        # 6️⃣ Build Context
-        # --------------------------------------------
+        # 7 Build Context
         context, contribution_map = _build_context_with_refs(
             top_chunks, DEFAULT_CONTEXT_MAX_CHARS
         )
+        if not context:
+            return _empty_response(DEFAULT_NO_RESULTS_MESSAGE)
 
-        # --------------------------------------------
-        # 🔥 Conflict Detection (primary docs only, pre-expansion ids)
-        # --------------------------------------------
-        # Use primary_doc_ids captured BEFORE graph expansion so that
-        # values from related-but-different-equipment docs (e.g. a
-        # substation manual pulled in because it shares a relationship
-        # with the pump manual) do NOT trigger false conflicts.
+        # 8 Conflict Detection (primary docs only, pre-expansion ids)
         conflicts = _detect_numeric_conflicts(top_chunks, top_doc_ids=primary_doc_ids)
 
-        if not context:
-            result["answer"] = DEFAULT_NO_RESULTS_MESSAGE
-            result["confidence_score"] = 0.10
-            result["metadata"]["status"] = "empty_context"
-            return result
-
-        # --------------------------------------------
-        # 7️⃣ Format Citations
-        # --------------------------------------------
+        # 9 Format Citations for Frontend
         sources = format_citations_frontend(
             chunks=top_chunks,
             metadata_map=metadata_map,
         )
-
-        # Add contribution percentage to each source
         for src in sources:
-            ch_hash = src.get("content_hash")
-            src["contribution_percentage"] = contribution_map.get(ch_hash, 0.0)
+            src["contribution_percentage"] = contribution_map.get(
+                src.get("content_hash"), 0.0
+            )
+        result["metadata"]["cited"] = len(sources)
 
-        # --------------------------------------------
-        # 8️⃣ LLM Generation
-        # --------------------------------------------
-        prompt = f"""
-You are a precise technical assistant. Answer using ONLY the context below.
+        # 10 Intent-Routed LLM Generation
+        # Each intent has a tailored prompt optimised for that query type.
+        # INTENT_FACT is the default for general factual questions.
+        if intent == INTENT_COUNT_TOTAL:
+            answer_raw = _count_total_answer(q, context)
+        elif intent == INTENT_PPE:
+            answer_raw = _ppe_answer(q, context)
+        elif intent == INTENT_SAFETY_POLICY:
+            answer_raw = _safety_policy_answer(q, context)
+        elif intent == INTENT_STANDARDS:
+            answer_raw = _standards_answer(q, context)
+        elif intent == INTENT_ENV_HAZARDS:
+            answer_raw = _env_hazards_answer(q, context)
+        else:
+            # INTENT_FACT, INTENT_EQUIPMENT_ID, INTENT_PURPOSE_COMMISSION,
+            # INTENT_CLASSIFICATION_APPROVAL and any unrecognised intents
+            # all use the general strict answer path.
+            answer_raw = _strict_answer(q, context)
 
-STRICT RULES:
-1. Write a thorough, complete answer — cover ALL relevant details in the context that relate to the question.
-2. Write in plain prose sentences only — NO bullet points, NO numbered lists, NO markdown headers.
-4. If multiple context passages support the same point, cite all of them.
-5. Do NOT combine information from documents that describe different equipment types or models.
-6. If the context does not contain enough information to answer, reply with exactly:
-   Insufficient information in the available documents.
+        answer_clean = _strip_urls(answer_raw or "").strip()
+        answer_clean = _remove_non_cited_sentences(answer_clean)
+        answer_clean = _remove_contradictory_insufficiency(answer_clean)
 
-Context:
-{context}
+        if not _has_any_citations(answer_clean):
+            answer_clean = DEFAULT_NO_RESULTS_MESSAGE
 
-Question:
-{query}
+        # 11 Conflict Injection
+        if conflicts:
+            conflict_lines = [
+                "- Conflict detected for **'{}'**: found values {}".format(
+                    c["field"], ", ".join(c["conflicting_values"])
+                )
+                for c in conflicts
+            ]
+            resolution_lines = [
+                "- **{}**: recommended value based on majority agreement -> **{}**".format(
+                    c["field"], c["recommended_value"]
+                )
+                for c in conflicts
+            ]
+            conflict_block = (
+                "\n\n WARNING: Conflicting Information Detected\n\n"
+                + "\n".join(conflict_lines)
+                + "\n\nRecommended resolutions:\n"
+                + "\n".join(resolution_lines)
+            )
+            answer_clean = answer_clean + conflict_block
 
-Answer:
-""".strip()
-    return _llm(prompt, temperature=0.2, max_tokens=512)
+        # 12 Confidence Scoring
+        heuristic_score = _calculate_confidence(
+            answer=answer_clean,
+            sources=sources,
+            conflicts=conflicts,
+        )
+        llm_conf = _llm_confidence_using_scores(
+            query=q,
+            context=context,
+            answer=answer_clean,
+            top_chunks=top_chunks,
+        )
 
+        total_duration = time.perf_counter() - start_total
 
-def _count_total_answer(query: str, context: str) -> str:
-    prompt = f"""
-You are answering a "how many / total / count" question strictly from the provided context.
+        result.update({
+            "answer": answer_clean,
+            "confidence_score": llm_conf["confidence_score"],
+            "confidence_label": llm_conf["confidence_label"],
+            "confidence_reason": llm_conf["confidence_reason"],
+            "evidence_refs": llm_conf.get("evidence_refs", []),
+            "heuristic_confidence_score": heuristic_score,
+            "sources": sources,
+            "citations": sources,  # backward-compat alias
+            "conflicts": conflicts,
+            "highlighted_pdf_url": None,
+            "metadata": {
+                "status": "success",
+                "intent": intent,
+                # retrieved  = initial dense retrieval count (before expansion)
+                # expanded   = graph-expansion chunks added (0 if no expansion)
+                # reranked   = final chunks after all reranking (used for answer)
+                "retrieved": len(candidates),
+                "expanded": max(0, len(top_chunks) - len(candidates)),
+                "reranked": len(top_chunks),
+                "cited": len(sources),
+                "duration_seconds": round(total_duration, 3),
+            },
+        })
 
-Rules:
-- Count ONLY items explicitly listed in the context.
-- Do NOT infer missing pages/rows.
-- If ambiguous, reply exactly:
-  "Insufficient information in the available documents."
-- Prefer referencing context ids like [1], [2].
+        return result
 
-Context:
-{context}
-
-Question:
-{query}
-
-Answer in one sentence:
-
-Answer (thorough, cited prose — every sentence must end with [N]):""".strip()
-    return _llm(prompt, temperature=0.0, max_tokens=220)
-
-
-def _empty_response(message: str) -> Dict[str, Any]:
-    return {
-        "answer": message,
-        "confidence_score": 0.1,
-        "confidence_label": "LOW",
-        "confidence_reason": message,
-        "sources": [],
-        "citations": [],
-        "timing": {"total_s": 0, "stages": {}},
-    }
+    except Exception:
+        logger.exception("RAG pipeline failed")
+        result["answer"] = "Sorry, an error occurred while processing your question."
+        result["confidence_score"] = 0.0
+        result["confidence_label"] = "LOW"
+        result["metadata"]["status"] = "error"
+        result["metadata"]["duration_seconds"] = round(
+            time.perf_counter() - start_total, 3
+        )
+        return result

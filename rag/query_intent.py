@@ -24,64 +24,95 @@ INTENT_CLASSIFICATION_APPROVAL = "CLASSIFICATION_APPROVAL"
 def detect_intent(query: str) -> IntentResult:
     """
     Lightweight, deterministic intent detection.
-    No LLM dependency → safe for prod routing.
+    No LLM dependency — safe for prod routing.
+
+    Priority order (highest to lowest):
+      1. Count / totals
+      2. Equipment ID lookup
+      3. PPE
+      4. Standards / regulations
+      5. Safety policy / procedures / training
+      6. Environmental / chemical hazards
+      7. Purpose / commissioning
+      8. Classification / approval
+      9. Default: FACT
     """
     q = (query or "").strip().lower()
     if not q:
         return IntentResult(INTENT_FACT, "empty query")
 
-    # Count / totals
-    if any(
-        k in q
-        for k in (
-            "how many",
-            "total",
-            "number of",
-            "count",
-            "installed in total",
-            "in total",
-        )
-    ):
+    # ── 1. Count / totals ────────────────────────────────────────────────────
+    if any(k in q for k in (
+        "how many", "total", "number of", "count",
+        "installed in total", "in total",
+    )):
         # avoid misclassifying equipment-id lookups
         if not re.search(r"\b(equipment\s*id|tag\s*id|asset\s*id|id\s*for)\b", q):
             return IntentResult(INTENT_COUNT_TOTAL, "count/total phrasing")
 
-    # Equipment ID lookup
+    # ── 2. Equipment ID lookup ───────────────────────────────────────────────
     if re.search(r"\b(equipment\s*id|tag\s*id|asset\s*id|id\s*for)\b", q):
         return IntentResult(INTENT_EQUIPMENT_ID, "equipment id lookup")
 
-    # PPE
-    if re.search(r"\b(ppe|personal protective equipment|protective equipment)\b", q):
+    # ── 3. PPE ───────────────────────────────────────────────────────────────
+    if re.search(
+        r"\b(ppe|personal protective equipment|protective equipment|"
+        r"safety gear|protective gear|hard hat|helmet|gloves|goggles|"
+        r"face shield|arc flash suit|safety boots|hi.?vis|high.?vis)\b",
+        q,
+    ):
         return IntentResult(INTENT_PPE, "ppe question")
 
-    # Standards / regulations
-    if re.search(r"\b(osha|ieee|iec|nesc|cfr|regulation|standard|standards|code)\b", q):
+    # ── 4. Standards / regulations ───────────────────────────────────────────
+    if re.search(
+        r"\b(osha|ieee|iec|nesc|nfpa|cfr|ansi|isa|regulation|regulations|"
+        r"standard|standards|code|codes|compliance|certified|certification)\b",
+        q,
+    ):
         return IntentResult(INTENT_STANDARDS, "standards/regulations keywords")
 
-    # Safety policy / training / certification
+    # ── 5. Safety policy / procedures / training ─────────────────────────────
+    # Expanded to cover circuit breaker safety, SF6, lockout/tagout,
+    # and general maintenance safety procedures
     if re.search(
-        r"\b(certification|training|qualified|qualification|medical requirements|first aid|cpr|confined space|fall protection|respirator|sf6)\b",
+        r"\b(safety|safe|precaution|precautions|procedure|procedures|"
+        r"training|qualified|qualification|certification|"
+        r"medical requirements|first aid|cpr|"
+        r"confined space|fall protection|respirator|"
+        r"sf6|sulphur hexafluoride|sulfur hexafluoride|"
+        r"lockout|tagout|loto|isolation|isolate|"
+        r"permit|work permit|hot work permit|"
+        r"maintenance|servicing|service|inspect|inspection|"
+        r"shutdown|de.?energi|energi)\b",
         q,
     ):
-        return IntentResult(INTENT_SAFETY_POLICY, "safety/training keywords")
+        return IntentResult(INTENT_SAFETY_POLICY, "safety/procedure keywords")
 
-    # Environmental hazards
+    # ── 6. Environmental / chemical hazards ──────────────────────────────────
     if re.search(
-        r"\b(arc flash|arc blast|electrocution|energized|live-line|hot work|hazard)\b",
+        r"\b(arc flash|arc blast|electrocution|energized|live.?line|"
+        r"hot work|hazard|hazardous|toxic|chemical|gas leak|leak|"
+        r"refrigerant|coolant|asphyxia|asphyxiation|"
+        r"exposure|inhalation|ventilat)\b",
         q,
     ):
-        return IntentResult(INTENT_ENV_HAZARDS, "hazards keywords")
+        return IntentResult(INTENT_ENV_HAZARDS, "hazards/environmental keywords")
 
-    # Purpose / commissioning
-    if re.search(r"\b(purpose|commissioned|commissioning|serves|step down)\b", q):
+    # ── 7. Purpose / commissioning ───────────────────────────────────────────
+    if re.search(
+        r"\b(purpose|commissioned|commissioning|serves|step.?down|"
+        r"function|used for|what does|what is the role)\b",
+        q,
+    ):
         return IntentResult(INTENT_PURPOSE_COMMISSION, "purpose/commission keywords")
 
-    # Classification / approval
+    # ── 8. Classification / approval ─────────────────────────────────────────
     if re.search(
-        r"\b(classification|internal use|approved by|prepared by|revision date)\b", q
+        r"\b(classification|internal use|approved by|prepared by|revision date|"
+        r"document class|document type|version)\b",
+        q,
     ):
-        return IntentResult(
-            INTENT_CLASSIFICATION_APPROVAL, "classification/approval keywords"
-        )
+        return IntentResult(INTENT_CLASSIFICATION_APPROVAL, "classification/approval keywords")
 
+    # ── 9. Default ───────────────────────────────────────────────────────────
     return IntentResult(INTENT_FACT, "default factual")
