@@ -1,0 +1,53 @@
+.container {
+  position: relative;
+  border-radius: 0.5rem;
+  overflow: hidden;
+  margin: 1rem 0;
+  border: 1px solid #374151; /* gray-700 */
+}
+
+/* Optional: Make border lighter in light mode if desired */
+/* :global(.light) .container { border-color: #e5e7eb; } */
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background-color: #1f2937; /* gray-800 */
+  padding: 0.5rem 1rem;
+  font-size: 0.75rem; /* text-xs */
+  color: #9ca3af; /* gray-400 */
+}
+
+.language {
+  text-transform: uppercase;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.copyButton {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: inherit;
+  transition: color 0.2s;
+  font-size: 0.75rem;
+}
+
+.copyButton:hover {
+  color: #ffffff;
+}
+
+.copiedText {
+  color: #4ade80; /* green-400 */
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.icon {
+  width: 0.875rem; /* w-3.5 */
+  height: 0.875rem;
+}

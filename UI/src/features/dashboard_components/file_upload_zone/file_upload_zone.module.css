@@ -1,55 +1,27 @@
-/* Container */
+/* Container Layout */
 .container {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem; /* space-y-6 */
+  gap: 1.5rem;
 }
 
 /* --- Drag & Drop Zone --- */
 .dropZone {
-  border: 2px dashed #d1d5db; /* border-gray-300 */
-  border-radius: 0.75rem; /* rounded-xl */
-  padding: 2.5rem; /* p-10 */
+  border-width: 2px;
+  border-style: dashed;
+  border-radius: 0.75rem;
+  padding: 2.5rem;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: all 0.2s ease-in-out;
-  background-color: transparent;
 }
 
-:global(.dark) .dropZone {
-  border-color: #4b5563; /* dark:border-gray-600 */
-}
+.active { transform: scale(1.01); }
 
-.dropZone:hover {
-  border-color: #2563eb; /* hover:border-brand-primary */
-}
-
-/* State: Active Drag */
-.active {
-  border-color: #2563eb;
-  background-color: #eff6ff; /* bg-blue-50 */
-  transform: scale(1.01);
-}
-
-:global(.dark) .active {
-  background-color: rgba(30, 58, 138, 0.2); /* dark:bg-blue-900/20 */
-}
-
-/* State: Rejected File */
-.reject {
-  border-color: #ef4444; /* border-red-500 */
-  background-color: #fef2f2; /* bg-red-50 */
-}
-
-:global(.dark) .reject {
-  background-color: rgba(127, 29, 29, 0.2); /* dark:bg-red-900/20 */
-}
-
-/* Icon Wrapper */
 .iconWrapper {
   padding: 1rem;
   border-radius: 9999px;
@@ -57,45 +29,26 @@
   transition: background-color 0.2s;
 }
 
-.iconDefault { background-color: #dbeafe; color: #2563eb; } /* bg-blue-100 text-blue-600 */
-.iconReject { background-color: #fee2e2; color: #ef4444; } /* bg-red-100 text-red-500 */
-
-:global(.dark) .iconDefault { background-color: rgba(30, 58, 138, 0.5); color: #60a5fa; }
-
-/* Text Styles */
 .textMain {
-  font-size: 1.125rem; /* text-lg */
+  font-size: 1.125rem;
   font-weight: 500;
-  color: #374151; /* text-gray-700 */
   text-align: center;
 }
 
-:global(.dark) .textMain { color: #e5e7eb; }
-
 .textSub {
-  font-size: 0.875rem; /* text-sm */
-  color: #6b7280; /* text-gray-500 */
+  font-size: 0.875rem;
   margin-top: 0.5rem;
   text-align: center;
 }
 
-/* Global Error Banner */
 .errorBanner {
   padding: 0.75rem;
-  background-color: #fef2f2;
-  border: 1px solid #fee2e2;
+  border-width: 1px;
   border-radius: 0.5rem;
   font-size: 0.875rem;
-  color: #dc2626;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-}
-
-:global(.dark) .errorBanner {
-  background-color: rgba(127, 29, 29, 0.2);
-  border-color: rgba(127, 29, 29, 0.5);
-  color: #f87171;
 }
 
 /* --- Upload List --- */
@@ -104,76 +57,61 @@
   flex-direction: column;
   gap: 0.75rem;
   animation: fadeIn 0.3s ease-in-out;
+  /* CRITICAL: Ensures list doesn't cause parent overflow */
+  min-width: 0; 
 }
 
 .uploadItem {
-  background-color: white;
   padding: 1rem;
   border-radius: 0.5rem;
-  border: 1px solid #e5e7eb;
+  border-width: 1px;
   display: flex;
   align-items: center;
   gap: 1rem;
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   position: relative;
   overflow: hidden;
 }
 
-:global(.dark) .uploadItem {
-  background-color: #1f2937;
-  border-color: #374151;
-}
-
-/* File Icon Container */
 .fileIcon {
   padding: 0.5rem;
-  background-color: #f3f4f6;
   border-radius: 0.25rem;
-  color: #9ca3af;
+  flex-shrink: 0; /* Prevent icon squishing */
 }
 
-:global(.dark) .fileIcon { background-color: #374151; color: #9ca3af; }
-
-/* File Info Area */
+/* Info Area */
 .infoArea {
   flex: 1;
-  min-width: 0;
+  min-width: 0; /* CRITICAL for text truncation */
 }
 
 .fileNameRow {
   display: flex;
   justify-content: space-between;
   margin-bottom: 0.375rem;
+  gap: 1rem; /* Prevent overlap */
 }
 
 .fileName {
   font-size: 0.875rem;
   font-weight: 500;
-  color: #374151;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding-right: 1rem;
+  /* Removed padding-right, handled by gap in parent */
 }
 
-:global(.dark) .fileName { color: #e5e7eb; }
+.percent {
+  font-size: 0.75rem;
+  font-weight: 500;
+  flex-shrink: 0; /* Ensure percent text doesn't vanish */
+}
 
-/* Percentage Text Colors */
-.percent { font-size: 0.75rem; font-weight: 500; }
-.percentUploading { color: #2563eb; }
-.percentSuccess { color: #16a34a; }
-.percentError { color: #dc2626; }
-
-/* Progress Bar */
 .progressTrack {
   width: 100%;
-  background-color: #f3f4f6;
   border-radius: 9999px;
-  height: 0.375rem; /* h-1.5 */
+  height: 0.375rem;
   overflow: hidden;
 }
-
-:global(.dark) .progressTrack { background-color: #374151; }
 
 .progressFill {
   height: 100%;
@@ -181,29 +119,23 @@
   transition: width 0.3s ease-out;
 }
 
-.fillBlue { background-color: #2563eb; }
-.fillGreen { background-color: #16a34a; }
-.fillRed { background-color: #dc2626; }
-
 /* Status Icons */
-.successIcon { color: #16a34a; width: 1.25rem; height: 1.25rem; }
-.errorIcon { color: #dc2626; width: 1.25rem; height: 1.25rem; }
+.successIcon { width: 1.25rem; height: 1.25rem; flex-shrink: 0; }
+.errorIcon { width: 1.25rem; height: 1.25rem; flex-shrink: 0; }
 
-/* Remove Button */
 .removeBtn {
-  margin-left: 0.75rem;
+  margin-left: 0.5rem;
   padding: 0.25rem;
-  color: #9ca3af;
   border: none;
   background: transparent;
   cursor: pointer;
   border-radius: 0.25rem;
   opacity: 0;
   transition: opacity 0.2s;
+  flex-shrink: 0;
 }
 
 .uploadItem:hover .removeBtn { opacity: 1; }
-.removeBtn:hover { background-color: #f3f4f6; color: #4b5563; }
 
 @keyframes fadeIn { 
   from { opacity: 0; transform: translateY(5px); } 

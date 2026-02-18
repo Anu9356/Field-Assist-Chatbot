@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/cjs/styles/prism';
+import styles from './code_block.module.css';
 
 interface CodeBlockProps {
   language: string;
@@ -18,29 +19,28 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ language, value }) => {
   };
 
   return (
-    <div className="relative group rounded-lg overflow-hidden my-4 border border-gray-700">
-      {/* Header with Language & Copy Button */}
-      <div className="flex justify-between items-center bg-gray-800 px-4 py-2 text-xs text-gray-400">
-        <span className="uppercase font-mono">{language || 'code'}</span>
+    <div className={styles.container}>
+      <div className={styles.header}>
+        <span className={styles.language}>{language || 'code'}</span>
         <button
           onClick={handle_copy}
-          className="flex items-center gap-1 hover:text-white transition-colors"
+          className={styles.copyButton}
+          aria-label="Copy code"
         >
           {copied ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-green-400" />
-              <span className="text-green-400">Copied!</span>
-            </>
+            <span className={styles.copiedText}>
+              <Check className={styles.icon} />
+              <span>Copied!</span>
+            </span>
           ) : (
             <>
-              <Copy className="w-3.5 h-3.5" />
+              <Copy className={styles.icon} />
               <span>Copy</span>
             </>
           )}
         </button>
       </div>
 
-      {/* The Actual Code */}
       <SyntaxHighlighter
         language={language}
         style={vscDarkPlus}

@@ -2,7 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ThemeProvider } from './context/theme_context';
 import { AuthProvider, useAuth } from './context/auth_context';
 import { ChatProvider } from './context/chat_context';
-import { TechnicianChat } from './pages/technician_chat';
+import { TechnicianChat } from './pages/technician_chat/technician_chat';
 import { VoiceProvider } from './context/voice_context';
 import { AdminDashboard } from './pages/admin_dashboard/admin_dashboard';
 import type { JSX } from 'react';
