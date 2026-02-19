@@ -27,7 +27,7 @@ services:
     volumes:
       - qdrant_data:/qdrant/storage
     restart: unless-stopped
-
+    
   minio:
     image: minio/minio:latest
     command: server /data --console-address ":9001"
@@ -90,6 +90,8 @@ services:
     ports:
       - "8000:8000"
     restart: unless-stopped
+
+
 
   pgadmin:
     image: dpage/pgadmin4:latest
