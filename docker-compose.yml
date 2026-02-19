@@ -35,7 +35,7 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: miniopass
       MINIO_NOTIFY_WEBHOOK_ENABLE_ingest: "on"
-      MINIO_NOTIFY_WEBHOOK_ENDPOINT_ingest: "http://host.docker.internal:8000/ingest/minio-event"
+      MINIO_NOTIFY_WEBHOOK_ENDPOINT_ingest: "http://fastapi:8000/ingest/minio-event"
       MINIO_NOTIFY_WEBHOOK_AUTH_TOKEN_ingest: "minio-secret"
     ports:
       - "9000:9000"
