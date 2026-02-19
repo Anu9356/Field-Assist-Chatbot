@@ -5,6 +5,7 @@ export interface Citation {
   doc_name: string;
   page_number: number;
   preview_text: string;
+  file_url: any;
 }
 
 export interface Conflict {
@@ -35,12 +36,13 @@ export interface ChatSession {
 }
 
 export interface Document {
+  file_url: any;
   id: string;
   name: string;
   type: string;
   size: string;
   uploaded_at: string;
-  status: 'Ready' | 'Indexing' | 'Error';
+  status: 'Indexing' | 'Ready' | 'Processing' | 'Failed' | 'Indexed';
   tags?: string[];
   description?: string;
 }

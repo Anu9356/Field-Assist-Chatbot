@@ -43,7 +43,6 @@ class RealApiClient implements ApiService {
       });
 
       if (!response.ok) {
-        // Try to parse backend error details
         const errorData = await response.json().catch(() => ({}));
         throw new Error(errorData.detail || `API Error: ${response.status} ${response.statusText}`);
       }
@@ -55,16 +54,12 @@ class RealApiClient implements ApiService {
     }
   }
 
-  // --- CORE INTEGRATION: SEND MESSAGE ---
   async sendMessage(_sessionId: string, text: string): Promise<ChatResponse> {
-    // 1. Send Payload to FastAPI: class QueryRequest(BaseModel): query: str
     const data = await this.request<any>('/query', {
       method: 'POST',
       body: JSON.stringify({ query: text })
     });
 
-    // 2. Map Backend Response to Frontend Message Format
-    // Backend returns: { answer, confidence_score, citations, highlighted_pdf_url }
     const aiMessage: Message = {
       id: Date.now().toString(),
       role: 'ai', 
@@ -76,35 +71,56 @@ class RealApiClient implements ApiService {
         doc_name: c.doc_name,
         page_number: c.page_number,
         preview_text: c.preview_text || c.text,
-        file_url: c.file_url
+        file_url: c.file_url || data.highlighted_pdf_url 
       }))
     };
 
     return { message: aiMessage };
   }
 
-  // --- SAFE PLACEHOLDERS (Prevents crashes while you build Admin Dashboard) ---
+  // --- DOCUMENTS (INTEGRATED) ---
 
-  async getSessions(): Promise<ChatSession[]> { return []; }
+  async getDocuments(): Promise<Document[]> {
+    // Hits the GET /admin/documents endpoint in main.py
+    return this.request<Document[]>('/admin/get_documents');
+  }
+
+  async uploadFiles(files: File[]): Promise<Document[]> {
+    const formData = new FormData();
+    files.forEach(f => formData.append('files', f)); // 'files' matches FastAPI parameter
+    
+    // We use raw fetch here because we need to NOT set Content-Type to json
+    // (browser sets multipart/form-data boundary automatically)
+    const res = await fetch(`${API_BASE_URL}/admin/upload`, { 
+        method: 'POST', 
+        body: formData 
+    });
+    
+    if (!res.ok) throw new Error("Upload failed");
+    return res.json();
+  }
+
+  async deleteDocument(id: string): Promise<void> {
+    // Backend expects: DELETE /admin/document?document_name=...
+    const params = new URLSearchParams({ document_name: id });
+    await this.request<void>(`/admin/document?${params.toString()}`, { 
+      method: 'DELETE' 
+    });
+  }
+
+  async getDocumentViewUrl(id: string): Promise<string> {
+    return `${API_BASE_URL}/documents/${id}/view`;
+  }
+
+  // --- PLACEHOLDERS (Session mgmt if not ready on backend) ---
+  async getSessions() { return []; } 
   async getSessionMessages(id: string) { return []; }
   
   async createSession(title: string = "New Chat") { 
-    return { 
-      id: Date.now().toString(), 
-      title, 
-      created_at: new Date().toISOString() 
-    };
+    return { id: Date.now().toString(), title, created_at: new Date().toISOString() };
   }
-
-  async submitFeedback(messageId: string, rating: 'positive' | 'negative', reason?: string) {
-    console.log("Feedback submitted:", { messageId, rating, reason });
-  }
-
-  async getDocuments() { return []; }
-  async uploadFiles(files: File[]) { return []; }
-  async deleteDocument(id: string) {}
+  async submitFeedback() {}
   async updateDocument(id: string, updates: Partial<Document>) { return {} as Document; }
-  async getDocumentViewUrl(id: string) { return '#'; }
 }
 
 // ============================================================================
@@ -129,7 +145,9 @@ class MockApiClient implements ApiService {
       role: 'ai', 
       content: `Here is the info about **${text}**.\n\n### Specifications\n| Type | Value |\n| :--- | :--- |\n| Max Pressure | 500 PSI |\n| Flow Rate | 20 L/min |\n\nCheck the manual [1] for more details.`, 
       timestamp: new Date().toISOString(),
-      citations: [{ id: 'c1', doc_name: 'Manual v1', page_number: 10, preview_text: 'Ref section 10' }]
+      citations: [{
+        id: 'c1', doc_name: 'Manual v1', page_number: 10, preview_text: 'Ref section 10', file_url: undefined
+      }]
     };
     this.messages[id].push(aiMsg);
     

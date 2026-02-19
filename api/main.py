@@ -4,10 +4,11 @@ import os
 import time
 import logging
 import nltk
+import io
 from urllib.parse import unquote_plus
-from typing import Optional
+from typing import Optional, List
 
-from fastapi import FastAPI, Request, HTTPException, BackgroundTasks, Query
+from fastapi import FastAPI, Request, HTTPException, BackgroundTasks, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -22,7 +23,13 @@ load_dotenv(_ENV_PATH)
 from api.logger import get_logger
 from config import MINIO_BUCKET
 
-from ingestion.minio_client import ensure_bucket, download_object, delete_object, list_objects
+from ingestion.minio_client import (
+    ensure_bucket, 
+    download_object, 
+    delete_object, 
+    list_objects,
+    minio_client as raw_minio_client # <--- Added raw client for metadata listing
+)
 from ingestion.ingestion_pipeline import ingest
 
 from metadata.postgres_client import (
@@ -292,6 +299,130 @@ def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return 
         "time_taken_seconds": (full.get("timing") or {}).get("total_s"),
     }
 
+# ===============================================================================
+#  NEW ENDPOINTS FOR ADMIN DASHBOARD INTEGRATION
+# ===============================================================================
+
+@app.get("/admin/get_documents")
+def list_documents():
+    """
+    Returns a list of files currently in MinIO.
+    This is the Source of Truth for the Admin Dashboard.
+    """
+    try:
+        objects = raw_minio_client.list_objects(MINIO_BUCKET, recursive=True)
+        
+        documents = []
+        for obj in objects:
+            # Skip internal artifacts (like highlights or thumbnails)
+            if obj.object_name.startswith(HIGHLIGHT_PREFIX):
+                continue
+            
+            # Formatting
+            size_mb = f"{obj.size / 1024 / 1024:.2f} MB"
+            ext = obj.object_name.split('.')[-1].upper() if '.' in obj.object_name else "FILE"
+
+            file_url = raw_minio_client.presigned_get_object(
+                    MINIO_BUCKET, 
+                    obj.object_name
+                )
+            
+            documents.append({
+                "id": obj.object_name,
+                "name": obj.object_name,
+                "type": ext,
+                "size": size_mb,
+                "uploaded_at": obj.last_modified.isoformat() if obj.last_modified else "",
+                "status": "Indexed", 
+                "file_url": file_url,
+            })
+            
+        return documents
+
+    except Exception as e:
+        logger.error(f"Failed to list documents: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch document list")
+
+# api/main.py
+
+# ... imports ...
+
+@app.post("/admin/upload")
+async def upload_documents(files: List[UploadFile] = File(...)):
+    """
+    Direct upload from React UI -> MinIO.
+    SYNCHRONOUSLY triggers 'process_minio_event' to ensure file is indexed 
+    before returning response.
+    """
+    uploaded = []
+
+    for file in files:
+        try:
+            content = await file.read()
+            file_size = len(content)
+            
+            # 1. Upload to MinIO
+            # We capture the result to get the ETag for the event payload
+            result = raw_minio_client.put_object(
+                MINIO_BUCKET,
+                file.filename,
+                io.BytesIO(content),
+                length=file_size,
+                content_type=file.content_type or "application/octet-stream"
+            )
+            
+            logger.info(f"Uploaded {file.filename} to MinIO")
+            
+            # 2. Construct Synthetic MinIO Event Payload
+            # This allows us to reuse the ROBUST 'process_minio_event' logic
+            # exactly as if it came from a webhook.
+            synthetic_payload = {
+                "Records": [
+                    {
+                        "eventName": "s3:ObjectCreated:Put",
+                        "s3": {
+                            "bucket": {
+                                "name": MINIO_BUCKET
+                            },
+                            "object": {
+                                "key": file.filename,
+                                "eTag": result.etag if result else "manual-upload",
+                                "size": file_size
+                            }
+                        }
+                    }
+                ]
+            }
+
+            # 3. Trigger Ingestion SYNCHRONOUSLY
+            # We call the function directly (no background_task)
+            # This blocks the request until ingestion is finished.
+            logger.info(f"Starting synchronous ingestion for {file.filename}")
+            process_minio_event(synthetic_payload)
+            
+            # If we reached here without exception, it is Indexed.
+            uploaded.append({
+                "id": file.filename, 
+                "name": file.filename, 
+                "status": "Indexed", # Real status!
+                "size": f"{file_size / 1024 / 1024:.2f} MB",
+                "uploaded_at": time.strftime('%Y-%m-%dT%H:%M:%S')
+            })
+            
+        except Exception as e:
+            logger.error(f"Upload/Ingest failed for {file.filename}: {e}")
+            # If you want the UI to show an error for this specific file but keep others:
+            uploaded.append({
+                "id": file.filename, 
+                "name": file.filename, 
+                "status": "Failed",
+                "error": str(e)
+            })
+            # If you prefer to fail the whole batch, uncomment: raise e
+            
+    return uploaded
+
+
 @app.post("/admin/reindex")
 def admin_reindex(prefix: Optional[str] = None, limit: Optional[int] = None):
     bucket = MINIO_BUCKET
@@ -345,7 +476,7 @@ def admin_reindex(prefix: Optional[str] = None, limit: Optional[int] = None):
 @app.delete("/admin/document")
 def admin_delete_document(
     document_name: str = Query(..., description="FULL MinIO object_key stored in chunk_metadata.document_name"),
-    delete_from_minio: bool = Query(False, description="Also delete the original object from MinIO"),
+    delete_from_minio: bool = Query(True, description="Also delete the original object from MinIO"),
     bucket: str = Query(None, description="MinIO bucket (defaults to MINIO_BUCKET)"),
 ):
     """
