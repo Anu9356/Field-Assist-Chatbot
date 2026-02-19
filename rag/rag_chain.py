@@ -71,6 +71,132 @@ HIGHLIGHT_URL_EXPIRY = int(os.getenv("HIGHLIGHT_URL_EXPIRY_SECONDS", "3600"))
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
 
+def _is_conversational_query(query: str) -> bool:
+    """
+    Detect if query is a greeting, small talk, or conversational message
+    that doesn't require technical document retrieval.
+    
+    Returns True for: greetings, how are you, thanks, jokes, etc.
+    Returns False for: technical questions about equipment, safety, procedures
+    """
+    q = query.lower().strip()
+    
+    # Empty or very short (likely not a real question)
+    if len(q) < 3:
+        return True
+    
+    # Greetings and small talk
+    conversational_patterns = [
+        # Greetings
+        r'^(hi+|hello+|hey+|hola|greetings|good morning|good afternoon|good evening)(\s|$|!)',
+        r'^(what\'?s up|whats up|sup|yo)(\s|$|!)',
+        
+        # How are you variants
+        r'how (are|r) (you|u)(\?|$)',
+        r"how('s| is) (it going|things|everything)(\?|$)",
+        r'how do you do(\?|$)',
+        
+        # Thanks and acknowledgments
+        r'^(thank you|thanks|thx|ty|appreciate it)',
+        r'^(ok|okay|alright|got it|understood)',
+        
+        # Goodbyes
+        r'^(bye|goodbye|see you|cya|later|catch you later)',
+        
+        # Questions about the assistant itself
+        r'who (are|r) (you|u)(\?|$)',
+        r'what (are|r) (you|u)(\?|$)',
+        r'(can|do) you help(\?|$)',
+        r'what can you do(\?|$)',
+        
+        # Random small talk
+        r'^(nice|cool|awesome|great|perfect)(\s|!|$)',
+        r'tell me a joke',
+        r"how('s| is) (the )?weather",
+
+        # Personal information / off-topic
+        r"(my name is|i am|i'm|call me)",
+        r'(who am i|do you (know|remember) me)',
+        r'(where (am i|do i live))',
+        r"(what('s| is) my (name|age|job|email))",
+        r'(tell me about (me|myself))',
+    ]
+    
+    for pattern in conversational_patterns:
+        if re.search(pattern, q, re.IGNORECASE):
+            return True
+    
+    # Technical keywords that indicate NOT conversational
+    technical_keywords = [
+        'equipment', 'voltage', 'current', 'pressure', 'torque',
+        'safety', 'procedure', 'manual', 'specification', 'standard',
+        'maintenance', 'repair', 'install', 'operate', 'circuit',
+        'breaker', 'transformer', 'motor', 'pump', 'valve',
+        'ppe', 'hazard', 'warning', 'caution', 'lockout',
+        'sf6', 'oil', 'gas', 'electrical', 'mechanical',
+        'what is', 'how to', 'when to', 'where is', 'why does',
+        'list', 'describe', 'explain', 'compare', 'calculate',
+    ]
+    
+    # If query contains technical keywords, it's NOT conversational
+    for keyword in technical_keywords:
+        if keyword in q:
+            return False
+    
+    # If it's a question (contains ?) but no technical keywords, 
+    # still treat as conversational if very short
+    if '?' in q and len(q.split()) <= 5:
+        # Short questions without technical terms are likely conversational
+        # e.g. "What's up?", "You good?", "All set?"
+        return True
+    
+    return False
+
+
+def _conversational_response(query: str) -> str:
+    """
+    Generate a friendly conversational response for greetings and small talk.
+    Uses LLM to be natural and helpful while redirecting to technical queries.
+    """
+    prompt = f"""
+You are a helpful technical documentation assistant for equipment maintenance and safety.
+
+The user sent a conversational message: "{query}"
+
+Respond in a friendly, professional way. Keep it brief (1-2 sentences).
+Then gently mention you're here to help with technical questions about equipment, 
+safety procedures, maintenance manuals, or specifications.
+
+Examples:
+User: "Hi"
+You: "Hello! I'm here to help you with equipment manuals, safety procedures, and technical specifications. What would you like to know?"
+
+User: "How are you?"
+You: "I'm doing great, thanks for asking! I'm ready to help you find information about equipment maintenance, safety procedures, or technical specifications. What can I assist you with?"
+
+User: "Thanks"
+You: "You're welcome! Let me know if you need help with any equipment documentation or safety procedures."
+
+Now respond to: "{query}"
+""".strip()
+    
+    try:
+        response = ask_grok(prompt=prompt, temperature=0.7, max_tokens=150)
+        # Strip the response and remove any surrounding quotes the LLM might add
+        cleaned = response.strip()
+        if cleaned.startswith('"') and cleaned.endswith('"'):
+            cleaned = cleaned[1:-1]
+        return cleaned
+    except Exception:
+        # Fallback if LLM fails
+        return (
+            "Hello! I'm here to help you with equipment manuals, safety procedures, "
+            "and technical specifications. What would you like to know?"
+        )
+
+
+
+
 # --------------------------------------------------
 # Basic helpers
 # --------------------------------------------------
@@ -842,10 +968,62 @@ def rag_answer(query: str) -> Dict[str, Any]:
     start_total = time.perf_counter()
 
     # Guard: empty query
+   # Guard: empty query
     q = (query or "").strip()
     if not q:
         return _empty_response("Please provide a question.")
+    
+    # Guard: very short query without clear meaning
+    # Likely a typo, incomplete thought, or test query
+    # if len(q) <= 3 and not any(kw in q.lower() for kw in ['ppe', 'oil', 'gas', 'sf6']):
+    #     return {
+    #         "answer": "I didn't quite catch that. Could you please provide a complete question about equipment, safety procedures, or technical specifications?",
+    #         "confidence_score": 0.0,
+    #         "confidence_label": "LOW",
+    #         "confidence_reason": "Query too short to process",
+    #         "evidence_refs": [],
+    #         "heuristic_confidence_score": 0.0,
+    #         "sources": [],
+    #         "citations": [],
+    #         "conflicts": [],
+    #         "highlighted_pdf_url": None,
+    #         "metadata": {
+    #             "status": "invalid_query",
+    #             "intent": "UNCLEAR",
+    #             "retrieved": 0,
+    #             "expanded": 0,
+    #             "reranked": 0,
+    #             "cited": 0,
+    #             "duration_seconds": 0.0,
+    #         },
+    #     }
+    
+    # Guard: conversational query (greeting, small talk, etc.)
+    # Route to friendly response instead of RAG pipeline
 
+    if _is_conversational_query(q):
+        conversational_answer = _conversational_response(q)
+        return {
+            "answer": conversational_answer,
+            "confidence_score": 1.0,
+            "confidence_label": "HIGH",
+            "confidence_reason": "Conversational response",
+            "evidence_refs": [],
+            "heuristic_confidence_score": 1.0,
+            "sources": [],
+            "citations": [],
+            "conflicts": [],
+            "highlighted_pdf_url": None,
+            "metadata": {
+                "status": "success",
+                "intent": "CONVERSATIONAL",
+                "retrieved": 0,
+                "expanded": 0,
+                "reranked": 0,
+                "cited": 0,
+                "duration_seconds": 0.0,
+            },
+        }
     result: Dict[str, Any] = {
         "answer": "",
         "confidence_score": 0.0,

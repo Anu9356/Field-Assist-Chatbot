@@ -22,7 +22,7 @@ POSTGRES_DB = os.getenv("POSTGRES_DB", "ragdb")
 # ============================================================================
 # Qdrant Vector Store
 # ============================================================================
-QDRANT_HOST = os.getenv("QDRANT_HOST", "qdrant")
+QDRANT_HOST = os.getenv("QDRANT_HOST", "localhost")
 QDRANT_PORT = int(os.getenv("QDRANT_PORT", "6333"))
 QDRANT_COLLECTION = os.getenv("QDRANT_COLLECTION", "equipment_docs")
 QDRANT_VECTOR_SIZE = int(os.getenv("QDRANT_VECTOR_SIZE", "384"))
