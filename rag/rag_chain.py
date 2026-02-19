@@ -949,7 +949,7 @@ def _empty_response(message: str) -> Dict[str, Any]:
         "sources": [],
         "citations": [],
         "conflicts": [],
-        "highlighted_pdf_url": None,
+        # "highlighted_pdf_url": None,
         "metadata": {
             "status": "no_results",
             "retrieved": 0,
@@ -975,28 +975,28 @@ def rag_answer(query: str) -> Dict[str, Any]:
     
     # Guard: very short query without clear meaning
     # Likely a typo, incomplete thought, or test query
-    # if len(q) <= 3 and not any(kw in q.lower() for kw in ['ppe', 'oil', 'gas', 'sf6']):
-    #     return {
-    #         "answer": "I didn't quite catch that. Could you please provide a complete question about equipment, safety procedures, or technical specifications?",
-    #         "confidence_score": 0.0,
-    #         "confidence_label": "LOW",
-    #         "confidence_reason": "Query too short to process",
-    #         "evidence_refs": [],
-    #         "heuristic_confidence_score": 0.0,
-    #         "sources": [],
-    #         "citations": [],
-    #         "conflicts": [],
-    #         "highlighted_pdf_url": None,
-    #         "metadata": {
-    #             "status": "invalid_query",
-    #             "intent": "UNCLEAR",
-    #             "retrieved": 0,
-    #             "expanded": 0,
-    #             "reranked": 0,
-    #             "cited": 0,
-    #             "duration_seconds": 0.0,
-    #         },
-    #     }
+    if len(q) <= 3 and not any(kw in q.lower() for kw in ['ppe', 'oil', 'gas', 'sf6']):
+        return {
+            "answer": "I didn't quite catch that. Could you please provide a complete question about equipment, safety procedures, or technical specifications?",
+            "confidence_score": 0.0,
+            "confidence_label": "LOW",
+            "confidence_reason": "Query too short to process",
+            "evidence_refs": [],
+            "heuristic_confidence_score": 0.0,
+            "sources": [],
+            "citations": [],
+            "conflicts": [],
+            # "highlighted_pdf_url": None,
+            "metadata": {
+                "status": "invalid_query",
+                "intent": "UNCLEAR",
+                "retrieved": 0,
+                "expanded": 0,
+                "reranked": 0,
+                "cited": 0,
+                "duration_seconds": 0.0,
+            },
+        }
     
     # Guard: conversational query (greeting, small talk, etc.)
     # Route to friendly response instead of RAG pipeline
@@ -1013,7 +1013,7 @@ def rag_answer(query: str) -> Dict[str, Any]:
             "sources": [],
             "citations": [],
             "conflicts": [],
-            "highlighted_pdf_url": None,
+            # "highlighted_pdf_url": None,
             "metadata": {
                 "status": "success",
                 "intent": "CONVERSATIONAL",
@@ -1034,7 +1034,7 @@ def rag_answer(query: str) -> Dict[str, Any]:
         "sources": [],
         "citations": [],
         "conflicts": [],
-        "highlighted_pdf_url": None,
+        # "highlighted_pdf_url": None,
         "metadata": {
             "status": "error",
             "intent": "",
@@ -1264,7 +1264,7 @@ def rag_answer(query: str) -> Dict[str, Any]:
             "sources": sources,
             "citations": sources,  # backward-compat alias
             "conflicts": conflicts,
-            "highlighted_pdf_url": None,
+            # "highlighted_pdf_url": None,
             "metadata": {
                 "status": "success",
                 "intent": intent,
