@@ -1059,7 +1059,7 @@ def rag_answer(query: str) -> Dict[str, Any]:
                 + "\n\nRecommended resolutions:\n"
                 + "\n".join(resolution_lines)
             )
-            answer_clean = answer_clean + conflict_block
+            answer_clean = answer_clean #+ conflict_block #commenting it for now for demo(removing the warning part)
 
         # 12 Confidence Scoring
         heuristic_score = _calculate_confidence(
