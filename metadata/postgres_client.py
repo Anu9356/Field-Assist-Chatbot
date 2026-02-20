@@ -33,14 +33,13 @@ def _build_dsn() -> str:
     """
     Build a DSN string from environment variables.
     Priority: POSTGRES_URL > individual POSTGRES_HOST/PORT/DB/USER/PASSWORD vars.
-    Default host is 'localhost' (safe for local dev).
     Use 'postgres' only when explicitly set via POSTGRES_HOST for Docker deployments.
     """
     dsn = os.getenv("POSTGRES_URL", "").strip()
     if dsn:
         return dsn
 
-    host = os.getenv("POSTGRES_HOST", "localhost")   # FIX: was "postgres" — wrong default for local dev
+    host = os.getenv("POSTGRES_HOST", "postgres")   # FIX: was "postgres" — wrong default for local dev
     port = os.getenv("POSTGRES_PORT", "5432")
     db   = os.getenv("POSTGRES_DB",   "ragdb")
     user = os.getenv("POSTGRES_USER", "raguser")

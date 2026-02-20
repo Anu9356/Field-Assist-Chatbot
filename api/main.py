@@ -28,7 +28,7 @@ from ingestion.minio_client import (
     download_object, 
     delete_object, 
     list_objects,
-    minio_client as raw_minio_client # <--- Added raw client for metadata listing
+    minio_client as raw_minio_client 
 )
 from ingestion.ingestion_pipeline import ingest
 
@@ -129,13 +129,16 @@ def _auth_ok(request: Request) -> bool:
 @app.post("/ingest/minio-event")
 async def minio_event(request: Request, background: BackgroundTasks):
     """
-    MinIO webhook entrypoint. We push actual processing to a background task.
+    MinIO webhook entrypoint.
     """
+    startup_logger.info("🚨 [DEBUG] --- MINIO WEBHOOK HIT ENDPOINT ---")
+    
     if not _auth_ok(request):
+        startup_logger.error(f"🚨 [DEBUG] AUTH FAILED! Received Headers: {request.headers.get('Authorization')}")
         raise HTTPException(status_code=401, detail="Unauthorized MinIO webhook")
 
     payload = await request.json()
-    startup_logger.info("Received MinIO event")
+    startup_logger.info(f"🚨 [DEBUG] Payload Received: {str(payload)[:200]}...")
     background.add_task(process_minio_event, payload)
     return {"status": "received"}
 
