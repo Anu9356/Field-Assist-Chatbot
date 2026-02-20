@@ -12,9 +12,9 @@ from api.logger import get_logger
 
 logger = get_logger("ingestion.minio_client")
 
-ENDPOINT = os.getenv("MINIO_ENDPOINT", "localhost:9000")
+ENDPOINT = os.getenv("MINIO_ENDPOINT", "minio:9000")
 ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "minioadmin")
-SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "minioadmin")
+SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "miniopass")
 SECURE = os.getenv("MINIO_SECURE", "false").lower() in ("1", "true", "yes", "on")
 
 try:
