@@ -8,7 +8,6 @@ from api.logger import get_logger
 
 logger = get_logger("ingestion.loader_factory")
 
-# Lazy import for heavy dependency
 _unstructured_available = False
 _partition = None
 
@@ -55,21 +54,16 @@ def load_document(
 
     logger.info("Loading document", extra={"file": str(path), "ext": ext})
 
-    # ─────────────────────────────────────────────
-    #  Primary: unstructured (currently disabled in your code)
-    # ─────────────────────────────────────────────
-    # Keep it commented as you already had it.
+    # NOTE: if you want to enable unstructured later, do it here.
+    # For now you are using fallback loaders.
 
-    # ─────────────────────────────────────────────
-    # 2️ Fallback loaders
-    # ─────────────────────────────────────────────
     logger.info("Entering fallback loaders")
+
+    pages: List[Dict[str, Any]] = []  # ✅ always defined
 
     if ext == ".pdf":
         from ingestion.pdf_loader import load_pdf
 
-        # OCR flags from env (defaults are SAFE + FAST)
-        # OCR runs only when text is short AND page has images.
         pages = load_pdf(
             str(path),
             extract_tables=_env_bool("PDF_EXTRACT_TABLES", "true"),
@@ -78,13 +72,10 @@ def load_document(
             ocr_fallback=_env_bool("PDF_OCR_FALLBACK", "true"),
             ocr_min_text_chars=_env_int("PDF_OCR_MIN_TEXT_CHARS", 120),
             ocr_dpi=_env_int("PDF_OCR_DPI", 200),
-
-            # ✅ important toggles
             ocr_only_if_images=_env_bool("PDF_OCR_ONLY_IF_IMAGES", "true"),
             ocr_if_table_extraction_fails=_env_bool("PDF_OCR_IF_TABLE_FAILS", "false"),
             ocr_if_no_tables_found=_env_bool("PDF_OCR_IF_NO_TABLES", "false"),
-            )
-
+        )
 
     elif ext in {".png", ".jpg", ".jpeg"}:
         from ingestion.image_loader import load_image
@@ -100,7 +91,7 @@ def load_document(
     duration = round(time.perf_counter() - start, 2)
     logger.info(
         "Document loaded via fallback loader",
-        extra={"pages": len(pages), "loader": "basic", "time_s": duration}
+        extra={"pages": len(pages), "loader": "basic", "time_s": duration},
     )
 
     return pages

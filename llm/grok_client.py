@@ -21,11 +21,7 @@ DEFAULT_TIMEOUT = 45
 
 
 def _backoff_seconds(attempt: int) -> float:
-    """
-    Exponential backoff with jitter.
-    attempt is 1..N
-    """
-    base = 1.6 ** (attempt - 1)  # 1.0, 1.6, 2.56...
+    base = 1.6 ** (attempt - 1)
     jitter = random.uniform(0.0, 0.6)
     return min(12.0, base + jitter)
 
@@ -40,15 +36,9 @@ def ask_grok(
     max_tokens: int = 512,
     response_format: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """
-    Calls Groq Chat Completions (OpenAI-compatible) and returns message.content as a string.
-    - Retries transient failures (timeouts, 429, 5xx).
-    - Logs useful diagnostics.
-    - Never returns an empty string silently: raises RuntimeError after retries.
-    """
     api_key = os.getenv("GROK_API_KEY") or GROK_API_KEY
     if not api_key:
-        raise RuntimeError("GROK_API_KEY is missing. Set it in .env or config.py")
+        raise RuntimeError("GROK_API_KEY is missing. Provide it via container environment variables.")
 
     model = os.getenv("GROK_MODEL", DEFAULT_MODEL)
 
@@ -62,7 +52,6 @@ def ask_grok(
         "max_tokens": int(max_tokens),
     }
 
-    # Optional: Structured Outputs / JSON mode
     if response_format is not None:
         payload["response_format"] = response_format
 
@@ -89,7 +78,6 @@ def ask_grok(
                 extra={"status": resp.status_code, "latency_s": latency, "attempt": attempt, "model": model},
             )
 
-            # Handle non-2xx
             if resp.status_code < 200 or resp.status_code >= 300:
                 body_preview = _safe_preview(resp.text, 1200)
                 last_err = f"HTTP {resp.status_code}: {body_preview}"
@@ -99,15 +87,12 @@ def ask_grok(
                     extra={"status": resp.status_code, "attempt": attempt, "body_preview": body_preview},
                 )
 
-                # Retry transient status codes
                 if resp.status_code in (408, 429, 500, 502, 503, 504):
                     time.sleep(_backoff_seconds(attempt))
                     continue
 
-                # Non-retryable errors: e.g. 400, 401, 403
                 raise RuntimeError(f"Groq API non-retryable error: {last_err}")
 
-            # Parse JSON
             try:
                 data = resp.json()
             except Exception:
@@ -162,10 +147,6 @@ def ask_grok(
 
 
 def ask_grok_json(prompt: str, temperature: float = 0.0, max_tokens: int = 300) -> Dict[str, Any]:
-    """
-    JSON mode helper: requests JSON object output and parses it.
-    Raises RuntimeError if parsing fails.
-    """
     raw = ask_grok(
         prompt=prompt,
         temperature=temperature,
@@ -175,7 +156,6 @@ def ask_grok_json(prompt: str, temperature: float = 0.0, max_tokens: int = 300) 
 
     cleaned = (raw or "").strip()
 
-    # Fence stripping as safeguard
     if cleaned.startswith("```"):
         cleaned = cleaned.replace("```json", "").replace("```", "").strip()
 

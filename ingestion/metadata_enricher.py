@@ -2,13 +2,15 @@
 import hashlib
 import time
 from typing import List, Dict, Any, Optional
+
 from api.logger import get_logger
 
 logger = get_logger("ingestion.metadata_enricher")
 
+
 def compute_content_hash(text: str) -> str:
     if not text or not text.strip():
-        logger.warning("Empty text passed to hash function → returning zero hash")
+        logger.warning("Empty text passed to hash function; returning zero hash")
         return "0" * 64
 
     try:
@@ -16,6 +18,7 @@ def compute_content_hash(text: str) -> str:
     except Exception as e:
         logger.error("Failed to compute content hash", exc_info=True)
         raise ValueError("Hash computation failed") from e
+
 
 def enrich(
     chunks: List[Dict[str, Any]],
@@ -35,7 +38,7 @@ def enrich(
         "document_name": document_name,
         "bucket": bucket,
         "object_key": object_key,
-        "chunk_count": len(chunks)
+        "chunk_count": len(chunks),
     }
 
     logger.info("Starting metadata enrichment", extra=log_extra_base)
@@ -76,14 +79,14 @@ def enrich(
             chunk["metadata"] = metadata
             valid_chunks += 1
 
-        except Exception as e:
+        except Exception:
             logger.error("Failed to enrich chunk", exc_info=True, extra={**log_extra_base, "chunk_index": idx})
             failed_chunks += 1
 
     duration = time.perf_counter() - start
     logger.info(
-        "Metadata enrichment completed | valid: %d | failed/skipped: %d | time: %.3fs",
-        valid_chunks, failed_chunks, duration, extra={**log_extra_base, "duration_seconds": round(duration,3)}
+        "Metadata enrichment completed",
+        extra={**log_extra_base, "valid": valid_chunks, "failed": failed_chunks, "duration_s": round(duration, 3)},
     )
 
     if failed_chunks > 0 and valid_chunks == 0:

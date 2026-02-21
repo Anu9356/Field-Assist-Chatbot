@@ -6,7 +6,7 @@ import os
 # ============================================================================
 MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "minio:9000")
 MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "minioadmin")
-MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "minioadmin")
+MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "miniopass")
 MINIO_BUCKET = os.getenv("MINIO_BUCKET", "equipments-manuals")
 MINIO_SECURE = os.getenv("MINIO_SECURE", "false").lower() in ("true", "1", "yes")
 
@@ -16,7 +16,7 @@ MINIO_SECURE = os.getenv("MINIO_SECURE", "false").lower() in ("true", "1", "yes"
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "postgres")
 POSTGRES_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
 POSTGRES_USER = os.getenv("POSTGRES_USER", "raguser")
-POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "ragpass")
+POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "ragpassword")
 POSTGRES_DB = os.getenv("POSTGRES_DB", "ragdb")
 
 # ============================================================================
@@ -32,6 +32,7 @@ QDRANT_URL = f"http://{QDRANT_HOST}:{QDRANT_PORT}"
 VECTOR_DIM = QDRANT_VECTOR_SIZE
 QDRANT_VACUUM_MIN_VECTOR_NUMBER = int(os.getenv("QDRANT_VACUUM_MIN_VECTOR_NUMBER", "10000"))
 QDRANT_DELETED_THRESHOLD = float(os.getenv("QDRANT_DELETED_THRESHOLD", "0.2"))
+QDRANT_DELETE_BY_OBJECT_KEY = os.getenv("QDRANT_DELETE_BY_OBJECT_KEY", "0") == "1"
 
 # ============================================================================
 # Embedding Model
