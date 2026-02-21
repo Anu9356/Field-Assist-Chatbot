@@ -35,7 +35,7 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: miniopass
       MINIO_NOTIFY_WEBHOOK_ENABLE_ingest: "on"
-      MINIO_NOTIFY_WEBHOOK_ENDPOINT_ingest: "http://host.docker.internal:8000/ingest/minio-event"
+      MINIO_NOTIFY_WEBHOOK_ENDPOINT_ingest: "http://fastapi:8000/ingest/minio-event"
       MINIO_NOTIFY_WEBHOOK_AUTH_TOKEN_ingest: "minio-secret"
     ports:
       - "9000:9000"
@@ -48,7 +48,6 @@ services:
       timeout: 20s
       retries: 3
     restart: unless-stopped
-
 
   minio-init:
     image: minio/mc:latest
@@ -68,13 +67,13 @@ services:
       mc event list local/equipments-manuals;
       echo "MinIO bootstrap completed";
 
-
   fastapi:
     build: .
     command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
     env_file:
       - .env
     environment:
+      - MINIO_WEBHOOK_TOKEN=minio-secret
       - HF_HOME=/app/.cache/hf
       - SENTENCE_TRANSFORMERS_HOME=/app/.cache/hf/sentence_transformers
       - TORCH_HOME=/app/.cache/hf/torch
@@ -91,8 +90,6 @@ services:
     ports:
       - "8000:8000"
     restart: unless-stopped
-
-
 
   pgadmin:
     image: dpage/pgadmin4:latest
@@ -115,4 +112,3 @@ volumes:
   minio_data:
   hf_cache:
   pgadmin_data:
-

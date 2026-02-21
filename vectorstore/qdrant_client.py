@@ -1,26 +1,43 @@
 # vectorstore/qdrant_client.py
 import uuid
-import os 
-from typing import List, Dict, Any, Optional
-from qdrant_client.models import MatchAny
+from typing import List, Dict, Any, Optional, Tuple
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
-    Distance, VectorParams, PointStruct, PointIdsList,
-    Filter, FieldCondition, MatchValue
+    Distance,
+    VectorParams,
+    PointStruct,
+    PointIdsList,
+    Filter,
+    FieldCondition,
+    MatchValue,
+    MatchAny,
 )
 
-from config import QDRANT_URL, QDRANT_COLLECTION, VECTOR_DIM,QDRANT_VACUUM_MIN_VECTOR_NUMBER,QDRANT_DELETED_THRESHOLD
+# Optimizer config typing differs across client versions; handle safely.
+try:
+    from qdrant_client.models import OptimizersConfigDiff  # type: ignore
+except Exception:
+    OptimizersConfigDiff = None  # type: ignore
+
+from config import (
+    QDRANT_URL,
+    QDRANT_COLLECTION,
+    VECTOR_DIM,
+    QDRANT_VACUUM_MIN_VECTOR_NUMBER,
+    QDRANT_DELETED_THRESHOLD,
+)
 
 client = QdrantClient(url=QDRANT_URL)
-from qdrant_client.models import Filter, FieldCondition, MatchValue
+
 _QDRANT_NAMESPACE = uuid.UUID("12345678-1234-5678-1234-567812345678")
 
 
 def _id_from_content_hash(content_hash: str) -> str:
     return str(uuid.uuid5(_QDRANT_NAMESPACE, content_hash))
 
-def ensure_collection():
+
+def ensure_collection() -> None:
     collections = client.get_collections().collections
     existing = {c.name for c in collections}
 
@@ -30,26 +47,46 @@ def ensure_collection():
             vectors_config=VectorParams(size=VECTOR_DIM, distance=Distance.COSINE),
         )
 
-    # Always enforce optimizer config automatically (even if collection already exists)
     vacuum_min = QDRANT_VACUUM_MIN_VECTOR_NUMBER
     deleted_threshold = QDRANT_DELETED_THRESHOLD
 
-    client.update_collection(
-        collection_name=QDRANT_COLLECTION,
-        optimizer_config={
-            "vacuum_min_vector_number": vacuum_min,
-            "deleted_threshold": deleted_threshold,
-        },
-    )
+    # Optimizer config API/typing differs across qdrant-client versions.
+    # This must never break startup/ingestion.
+    try:
+        if OptimizersConfigDiff is not None:
+            cfg_obj = OptimizersConfigDiff(
+                vacuum_min_vector_number=vacuum_min,
+                deleted_threshold=deleted_threshold,
+            )
+        else:
+            cfg_obj = {
+                "vacuum_min_vector_number": vacuum_min,
+                "deleted_threshold": deleted_threshold,
+            }
+
+        # Some versions use `optimizers_config`, some accept `optimizer_config`.
+        try:
+            client.update_collection(
+                collection_name=QDRANT_COLLECTION,
+                optimizers_config=cfg_obj,  # type: ignore
+            )
+        except TypeError:
+            client.update_collection(
+                collection_name=QDRANT_COLLECTION,
+                optimizer_config=cfg_obj,  # type: ignore
+            )
+    except Exception:
+        # Do not fail startup if optimizer tuning is unsupported
+        pass
 
 
-def store_vectors(chunks: List[Dict[str, Any]]):
+def store_vectors(chunks: List[Dict[str, Any]]) -> None:
     if not chunks:
         return
 
     ensure_collection()
-    points: List[PointStruct] = []
 
+    points: List[PointStruct] = []
     for chunk in chunks:
         content_hash = chunk["content_hash"]
         payload = {
@@ -68,9 +105,10 @@ def store_vectors(chunks: List[Dict[str, Any]]):
     client.upsert(collection_name=QDRANT_COLLECTION, points=points, wait=True)
 
 
-def delete_vectors(content_hashes: List[str]):
+def delete_vectors(content_hashes: List[str]) -> None:
     if not content_hashes:
         return
+
     ids = [_id_from_content_hash(h) for h in content_hashes]
     client.delete(
         collection_name=QDRANT_COLLECTION,
@@ -78,11 +116,8 @@ def delete_vectors(content_hashes: List[str]):
         wait=True,
     )
 
+
 def delete_vectors_by_hashes_filter(content_hashes: List[str]) -> None:
-    """
-    Deletes points by payload filter: content_hash IN [...]
-    Works even if point IDs are not derived from content_hash.
-    """
     if not content_hashes:
         return
 
@@ -98,20 +133,14 @@ def delete_vectors_by_hashes_filter(content_hashes: List[str]) -> None:
 
 
 def delete_vectors_robust(content_hashes: List[str]) -> None:
-    """
-    Best deletion: try by deterministic IDs (fast), then also by payload filter (safe).
-    This covers legacy vectors that were inserted with a different ID scheme.
-    """
     if not content_hashes:
         return
 
-    # 1) Delete by deterministic UUID5 ids
     try:
         delete_vectors(content_hashes)
     except Exception:
         pass
 
-    # 2) Delete by payload filter (legacy-safe)
     try:
         delete_vectors_by_hashes_filter(content_hashes)
     except Exception:
@@ -121,36 +150,41 @@ def delete_vectors_robust(content_hashes: List[str]) -> None:
 def delete_vectors_by_object_key(object_key: str) -> int:
     """
     Deletes all vectors for a document by object_key.
-    Useful if you want "delete everything for file" regardless of hashes.
+
+    Important:
+    - This function intentionally DOES NOT call Qdrant count().
+      Counting triggers /points/count and adds latency.
+    - Returns 0 for backward compatibility with older callers that expect int.
     """
+    if not object_key:
+        return 0
+
+    ensure_collection()
+
     flt = Filter(
         must=[FieldCondition(key="object_key", match=MatchValue(value=object_key))]
     )
+
     client.delete(
         collection_name=QDRANT_COLLECTION,
         points_selector=flt,
         wait=True,
     )
-    # Best-effort count after delete
-    res = client.count(collection_name=QDRANT_COLLECTION, count_filter=flt, exact=True)
-    return int(res.count or 0)
 
-# -------------------------
-# New: per-document helpers
-# -------------------------
+    return 0
 
-def count_vectors_by_document_id(document_id: str) -> int:
+
+def sample_point_for_document(
+    document_id: str,
+    with_vectors: bool = False
+) -> Optional[Dict[str, Any]]:
+    if not document_id:
+        return None
+
     flt = Filter(
         must=[FieldCondition(key="document_id", match=MatchValue(value=document_id))]
     )
-    res = client.count(collection_name=QDRANT_COLLECTION, count_filter=flt, exact=True)
-    return int(res.count or 0)
 
-
-def sample_point_for_document(document_id: str, with_vectors: bool = False) -> Optional[Dict[str, Any]]:
-    flt = Filter(
-        must=[FieldCondition(key="document_id", match=MatchValue(value=document_id))]
-    )
     points, _ = client.scroll(
         collection_name=QDRANT_COLLECTION,
         scroll_filter=flt,
@@ -162,27 +196,26 @@ def sample_point_for_document(document_id: str, with_vectors: bool = False) -> O
         return None
 
     p = points[0]
-    out = {
-        "id": str(p.id),
-        "payload": p.payload or {},
-    }
+    out: Dict[str, Any] = {"id": str(p.id), "payload": p.payload or {}}
+
     if with_vectors:
-        # "vector" may be dict (named vectors) or list
         vec = p.vector
         if isinstance(vec, dict):
-            # pick first named vector
             first = next(iter(vec.values())) if vec else None
             out["vector_dim"] = len(first) if first else 0
             out["vector_head"] = first[:8] if first else []
         else:
             out["vector_dim"] = len(vec) if vec else 0
             out["vector_head"] = vec[:8] if vec else []
+
     return out
 
 
 def list_documents_summary(limit_docs: int = 200) -> List[Dict[str, Any]]:
     """
-    Best-effort doc list: scroll payloads and dedupe by document_id.
+    Returns a lightweight list of distinct documents found in Qdrant payloads.
+    Important:
+    - Does NOT call count() per document (removes /points/count spam and latency).
     """
     ensure_collection()
 
@@ -204,9 +237,7 @@ def list_documents_summary(limit_docs: int = 200) -> List[Dict[str, Any]]:
         for p in points:
             payload = p.payload or {}
             doc_id = payload.get("document_id")
-            if not doc_id:
-                continue
-            if doc_id in seen:
+            if not doc_id or doc_id in seen:
                 continue
 
             seen[doc_id] = {
@@ -216,6 +247,7 @@ def list_documents_summary(limit_docs: int = 200) -> List[Dict[str, Any]]:
                 "bucket": payload.get("bucket"),
                 "object_key": payload.get("object_key"),
                 "total_pages": payload.get("total_pages"),
+                "vector_dim": VECTOR_DIM,
             }
 
             if len(seen) >= limit_docs:
@@ -224,14 +256,6 @@ def list_documents_summary(limit_docs: int = 200) -> List[Dict[str, Any]]:
         if len(seen) >= limit_docs or next_offset is None:
             break
 
-    # add vector counts (one count call per document_id)
-    summaries: List[Dict[str, Any]] = []
-    for doc_id, info in seen.items():
-        count = count_vectors_by_document_id(doc_id)
-        info["vector_count"] = count
-        info["vector_dim"] = VECTOR_DIM
-        summaries.append(info)
-
-    # sort by name for readability
+    summaries = list(seen.values())
     summaries.sort(key=lambda x: (x.get("document_name") or ""))
     return summaries

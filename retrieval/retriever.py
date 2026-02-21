@@ -1,7 +1,6 @@
 # retrieval/retriever.py
 import time
 from typing import List, Dict, Any, Optional
-from metadata.postgres_client import _conn
 
 from api.logger import get_logger
 from vectorstore.qdrant_client import client as qdrant_client
@@ -23,9 +22,14 @@ def _diversify_by_document(candidates: List[Dict[str, Any]], max_per_document: i
 
     for c in candidates:
         payload = c.get("payload") or {}
-        doc_id = (payload.get("object_key") or payload.get("doc_key") or payload.get("document_name") or "unknown").strip()
-        counts.setdefault(doc_id, 0)
+        doc_id = (
+            payload.get("object_key")
+            or payload.get("doc_key")
+            or payload.get("document_name")
+            or "unknown"
+        ).strip()
 
+        counts.setdefault(doc_id, 0)
         if counts[doc_id] >= max_per_document:
             continue
 
@@ -33,6 +37,7 @@ def _diversify_by_document(candidates: List[Dict[str, Any]], max_per_document: i
         out.append(c)
 
     return out
+
 
 def hybrid_retrieve(
     query: str,
@@ -42,7 +47,7 @@ def hybrid_retrieve(
     with_vectors: bool = False,
     query_filter: Optional[Dict] = None,
     diversify_by_document: bool = True,
-    max_per_document: int = 2,           
+    max_per_document: int = 2,
 ) -> List[Dict[str, Any]]:
 
     if not query or not query.strip():
@@ -94,21 +99,9 @@ def hybrid_retrieve(
                 }
             )
 
-        candidates = [c for c in candidates if c["content_hash"]]
-
-                # --------------------------------------------------
-        # 🔥 Relationship Graph Expansion
-        # --------------------------------------------------
-        
-        # 🔥 Deduplicate after merge
-        # --------------------------------------------------
-        unique = {}
-        for c in candidates:
-            unique[c["content_hash"]] = c
-
+        # Deduplicate by content_hash
+        unique = {c["content_hash"]: c for c in candidates}
         candidates = list(unique.values())
-
-
 
         if diversify_by_document:
             candidates = _diversify_by_document(candidates, max_per_document=max_per_document)
