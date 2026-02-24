@@ -43,6 +43,8 @@ from metadata.postgres_client import (
     fetch_metadata_by_hashes,
     fetch_related_document_ids,
     fetch_domains_by_document_ids,
+    insert_chat_message,
+    get_last_messages,
 )
 
 from rag.citation_formatter import format_citations_frontend
@@ -960,6 +962,39 @@ def _empty_response(message: str) -> Dict[str, Any]:
     }
 
 
+
+
+
+def _build_memory_prefix(session_id: str, current_query: str) -> str:
+    """
+    Build short-term conversational memory prefix.
+    Injects last N messages into the query before retrieval.
+    """
+
+    history = get_last_messages(session_id, limit=6)
+    if not history:
+        return current_query
+
+    conversation_block = []
+    for msg in history:
+        role = msg["role"]
+        content = msg["content"]
+        if role == "user":
+            conversation_block.append(f"User: {content}")
+        else:
+            conversation_block.append(f"Assistant: {content}")
+
+    conversation_text = "\n".join(conversation_block)
+
+    return f"""
+Previous conversation:
+{conversation_text}
+
+Current question:
+{current_query}
+""".strip()
+
+
 # --------------------------------------------------
 # MAIN RAG PIPELINE
 # --------------------------------------------------
@@ -1291,3 +1326,26 @@ def rag_answer(query: str) -> Dict[str, Any]:
             time.perf_counter() - start_total, 3
         )
         return result
+    
+def rag_answer_with_memory(query: str, session_id: str) -> Dict[str, Any]:
+    """
+    Conversational RAG wrapper.
+    - Stores user message
+    - Injects memory
+    - Calls main rag_answer
+    - Stores assistant response
+    """
+
+    # 1️⃣ Store user message
+    insert_chat_message(session_id, "user", query)
+
+    # 2️⃣ Build memory-enhanced query
+    enhanced_query = _build_memory_prefix(session_id, query)
+
+    # 3️⃣ Call your existing RAG pipeline
+    result = rag_answer(enhanced_query)
+
+    # 4️⃣ Store assistant response
+    insert_chat_message(session_id, "assistant", result.get("answer", ""))
+
+    return result
