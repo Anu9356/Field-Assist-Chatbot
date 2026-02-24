@@ -999,7 +999,7 @@ Current question:
 # MAIN RAG PIPELINE
 # --------------------------------------------------
 
-def rag_answer(query: str) -> Dict[str, Any]:
+def rag_answer(query: str,checkq:str) -> Dict[str, Any]:
     start_total = time.perf_counter()
 
     # Guard: empty query
@@ -1036,7 +1036,7 @@ def rag_answer(query: str) -> Dict[str, Any]:
     # Guard: conversational query (greeting, small talk, etc.)
     # Route to friendly response instead of RAG pipeline
 
-    if _is_conversational_query(q):
+    if _is_conversational_query(checkq):
         conversational_answer = _conversational_response(q)
         return {
             "answer": conversational_answer,
@@ -1343,7 +1343,7 @@ def rag_answer_with_memory(query: str, session_id: str) -> Dict[str, Any]:
     enhanced_query = _build_memory_prefix(session_id, query)
 
     # 3️⃣ Call your existing RAG pipeline
-    result = rag_answer(enhanced_query)
+    result = rag_answer(enhanced_query,query)
 
     # 4️⃣ Store assistant response
     insert_chat_message(session_id, "assistant", result.get("answer", ""))
