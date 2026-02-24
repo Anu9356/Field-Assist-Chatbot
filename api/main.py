@@ -4,7 +4,7 @@ import logging
 import os
 import time
 from urllib.parse import unquote_plus
-from typing import List
+from typing import List, Optional, Dict
 
 import nltk
 from fastapi import FastAPI, Request, HTTPException, BackgroundTasks, Query, UploadFile, File
@@ -32,6 +32,9 @@ from metadata.postgres_client import (
     write_dead_letter,
     delete_by_object_key,
     init_extended_schema,
+    create_chat_session,
+    list_active_sessions,
+    get_full_chat_history,
 )
 
 from vectorstore.qdrant_client import (
@@ -40,7 +43,7 @@ from vectorstore.qdrant_client import (
     delete_vectors_by_object_key,
 )
 
-from rag.rag_chain import rag_answer
+from rag.rag_chain import rag_answer,rag_answer_with_memory
 
 
 logging.basicConfig(level=logging.INFO)
@@ -63,6 +66,52 @@ app.add_middleware(
 
 class QueryRequest(BaseModel):
     query: str
+
+class ChatRequest(BaseModel):
+    query: str
+
+@app.post("/chat/new")
+def create_new_chat(title: Optional[str] = None):
+    session_id = create_chat_session(title or "New Chat")
+    return {
+        "session_id": session_id,
+        "title": title or "New Chat"
+    }
+
+@app.post("/chat/{session_id}")
+def chat_with_memory(
+    session_id: str,
+    req: ChatRequest,
+    debug: bool = Query(False)
+):
+    result = rag_answer_with_memory(req.query, session_id)
+
+    if debug:
+        return result
+
+    return {
+        "answer": result.get("answer"),
+        "confidence_score": result.get("confidence_score"),
+        "confidence_label": result.get("confidence_label"),
+        "confidence_reason": result.get("confidence_reason"),
+        "citations": (result.get("citations") or [])[:3],
+        # "highlighted_pdf_url": result.get("highlighted_pdf_url"),
+        "time_taken_seconds": (result.get("timing") or {}).get("total_s"),
+    }
+
+
+@app.get("/chat/list")
+def list_chats():
+    sessions = list_active_sessions()
+    return sessions
+
+@app.get("/chat/{session_id}/history")
+def get_chat_history(session_id: str):
+    history = get_full_chat_history(session_id)
+    return {
+        "session_id": session_id,
+        "messages": history
+    }
 
 
 def ensure_nltk_nonfatal() -> bool:
