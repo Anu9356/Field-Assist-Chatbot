@@ -1,6 +1,6 @@
 import React, { useCallback, useState, useEffect } from 'react';
 import { useDropzone, type FileRejection } from 'react-dropzone';
-import { UploadCloud, FileText, CheckCircle, AlertCircle, X } from 'lucide-react';
+import { UploadCloud, FileText, FileSpreadsheet, FileImage, CheckCircle, AlertCircle, X } from 'lucide-react';
 import clsx from 'clsx';
 import styles from './file_upload_zone.module.css';
 
@@ -77,9 +77,12 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({ on_files_accepte
     accept: {
       'application/pdf': ['.pdf'],
       'text/plain': ['.txt'],
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx']
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+      'image/png': ['.png'],
+      'image/jpeg': ['.jpg', '.jpeg'],
     },
-    maxSize: 10 * 1024 * 1024, // 10MB
+    maxSize: 20 * 1024 * 1024, // 20MB
   });
 
   const removeUpload = (id: string) => {
@@ -119,7 +122,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({ on_files_accepte
         ) : (
           <div>
             <p className={clsx(styles.textMain, "text-gray-700 dark:text-gray-200")}>Click to upload or drag and drop</p>
-            <p className={clsx(styles.textSub, "text-gray-500 dark:text-gray-400")}>PDF, DOCX, TXT (Max 10MB)</p>
+            <p className={clsx(styles.textSub, "text-gray-500 dark:text-gray-400")}>PDF, DOCX, XLSX, TXT, PNG, JPG (Max 20MB)</p>
           </div>
         )}
       </div>
@@ -148,7 +151,14 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({ on_files_accepte
                 styles.fileIcon,
                 "bg-gray-100 dark:bg-gray-700 text-gray-400 dark:text-gray-500"
               )}>
-                <FileText size={20} />
+                {(() => {
+                  const ext = item.file.name.split('.').pop()?.toLowerCase();
+                  if (ext === 'xlsx') return <FileSpreadsheet size={20} className="text-green-600" />;
+                  if (ext === 'docx') return <FileText size={20} className="text-blue-600" />;
+                  if (ext === 'pdf')  return <FileText size={20} className="text-red-500" />;
+                  if (['png','jpg','jpeg'].includes(ext ?? '')) return <FileImage size={20} className="text-purple-500" />;
+                  return <FileText size={20} />;
+                })()}
               </div>
               
               <div className={styles.infoArea}>

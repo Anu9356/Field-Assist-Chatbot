@@ -12,6 +12,17 @@ logger = get_logger("ingestion.chunker")
 
 _TABLE_START_RE = re.compile(r"^\[TABLE\s+\d+\]\s*$", re.MULTILINE)
 
+# ✅ NEW: detect short but high-value “spec / key-value” lines
+_SPEC_SIGNAL_RE = re.compile(
+    r"("
+    r"\bFAD\b|free air delivery|"
+    r"\bL\s*/\s*min\b|\bL/min\b|\bl/min\b|\bLPM\b|\blpm\b|"
+    r"\bbar\b|\bkW\b|\bV\b|\bHz\b|\brpm\b|\bMΩ\b|\bMOhm\b|"
+    r"\bWO-\d+\b|\bPT-[A-Z0-9-]+\b|\bEQ-\d+\b|\bSN-[A-Z0-9-]+\b|"
+    r"next service|service due|operating hours|overhaul"
+    r")",
+    re.IGNORECASE,
+)
 
 def _ensure_nltk_punkt() -> bool:
     try:
@@ -26,10 +37,8 @@ def _ensure_nltk_punkt() -> bool:
         logger.warning("NLTK punkt tokenizer not found; using fallback splitting")
         return False
 
-
 def _count_words(text: str) -> int:
     return len((text or "").split())
-
 
 def _split_into_sentences(text: str) -> List[str]:
     if not text or not text.strip():
@@ -41,11 +50,7 @@ def _split_into_sentences(text: str) -> List[str]:
             logger.warning("NLTK sent_tokenize failed; using fallback splitting")
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
 
-
 def _extract_table_blocks(text: str) -> List[str]:
-    """
-    Split text into blocks, where each [TABLE N]... block is preserved as a single unit.
-    """
     if not _TABLE_START_RE.search(text or ""):
         return [text.strip()] if (text or "").strip() else []
 
@@ -81,6 +86,21 @@ def _extract_table_blocks(text: str) -> List[str]:
     flush()
     return blocks
 
+def _is_high_value_short_chunk(text: str) -> bool:
+    """
+    Keep short chunks if they look like key-value/spec lines.
+    Examples: 'FAD: 850 L/min at 8 bar', 'Insulation resistance: 10 MΩ', 'WO-2024-009'
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+
+    # key-value / spec-like formatting
+    has_colon = ":" in t
+    has_units_or_ids = bool(_SPEC_SIGNAL_RE.search(t))
+
+    # if either is true, preserve it even if short
+    return has_units_or_ids or (has_colon and len(t) > 10)
 
 def split_document(
     text: str,
@@ -105,8 +125,12 @@ def split_document(
         nonlocal cur_words
         if not cur_words:
             return
+
         c = " ".join(cur_words).strip()
-        if _count_words(c) >= min_words:
+        wc = _count_words(c)
+
+        # ✅ CHANGE: keep short chunk if it looks like a spec/key-value chunk
+        if wc >= min_words or _is_high_value_short_chunk(c):
             chunks.append(c)
 
         if overlap_words > 0:

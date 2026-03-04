@@ -1,5 +1,6 @@
 # llm/grok_client.py
 import os
+import re
 import time
 import json
 import random
@@ -16,14 +17,22 @@ GROK_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 DEFAULT_MODEL = "llama-3.1-8b-instant"
 DEFAULT_TEMPERATURE = 0.2
-DEFAULT_MAX_RETRIES = 3
+DEFAULT_MAX_RETRIES = 5      # more attempts to ride out 429 bursts
 DEFAULT_TIMEOUT = 45
 
+# Regex to parse "Please try again in 4.87s" from Groq 429 body
+_RE_RETRY_AFTER = re.compile(r"try again in\s+([\d.]+)s", re.IGNORECASE)
 
-def _backoff_seconds(attempt: int) -> float:
-    base = 1.6 ** (attempt - 1)
-    jitter = random.uniform(0.0, 0.6)
-    return min(12.0, base + jitter)
+
+def _backoff_seconds(attempt: int, body: str = "") -> float:
+    """Return seconds to wait. For 429s, respect Groq's own retry-after time."""
+    if body:
+        m = _RE_RETRY_AFTER.search(body)
+        if m:
+            return float(m.group(1)) + 1.5   # groq_wait + 1.5s buffer
+    base = 2.0 ** attempt            # 2s, 4s, 8s, 16s, 32s
+    jitter = random.uniform(0.0, 1.0)
+    return min(30.0, base + jitter)
 
 
 def _safe_preview(text: str, n: int = 800) -> str:
@@ -88,7 +97,7 @@ def ask_grok(
                 )
 
                 if resp.status_code in (408, 429, 500, 502, 503, 504):
-                    time.sleep(_backoff_seconds(attempt))
+                    time.sleep(_backoff_seconds(attempt, body=resp.text))
                     continue
 
                 raise RuntimeError(f"Groq API non-retryable error: {last_err}")

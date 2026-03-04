@@ -75,12 +75,42 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
         page_no = page.get("page")
         text = page.get("text") or ""
 
-        page_section = get_section(text)
-        if _is_real_section(page_section):
-            last_section_global = page_section
+        # For Excel sheets, use the sheet name directly as the section title.
+        # For all other formats, fall back to NLP-based section detection.
+        source_type = page.get("source_type", "")
+        sheet_name  = page.get("sheet_name", "")
+
+        section_heading = page.get("section_heading", "")
+
+        if source_type == "xlsx" and sheet_name:
+            # Each xlsx sheet becomes its own named section e.g. "Equipment Inventory"
+            last_section_global = sheet_name
+        elif section_heading:
+            # docx and txt loaders provide explicit section headings — use directly
+            last_section_global = section_heading
+        else:
+            page_section = get_section(text)
+            if _is_real_section(page_section):
+                last_section_global = page_section
 
         current_section = last_section_global
-        chunks = split_document(text, max_words=CHUNK_MAX_WORDS)
+
+        # Loaders that produce logical sections (docx, txt) set section_heading.
+        # Keep each section as ONE chunk UNLESS it exceeds the embedding model's
+        # effective window (~150 words for all-MiniLM-L6-v2 at 256 tokens).
+        # Large sections (e.g. SECTION 2 Technical Specifications at 400 words)
+        # get truncated by the embedder, diluting signal for spec queries.
+        # Split them so every sub-chunk fits the window, but label all sub-chunks
+        # with the same section_heading so citations stay accurate.
+        _SECTION_SPLIT_THRESHOLD = 80  # words — above this, split is beneficial
+        word_count = len(text.split()) if text else 0
+
+        if section_heading and word_count <= _SECTION_SPLIT_THRESHOLD:
+            chunks = [text] if text.strip() else []   # small section: keep atomic
+        elif section_heading and word_count > _SECTION_SPLIT_THRESHOLD:
+            chunks = split_document(text, max_words=_SECTION_SPLIT_THRESHOLD)  # split large section
+        else:
+            chunks = split_document(text, max_words=CHUNK_MAX_WORDS)
 
         prev_chunk_text = ""
 
@@ -109,6 +139,11 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
                 "page_number": page_no,
                 "chunk_index": idx,
                 "section_title": section_title,
+                # Pass through loader-level type hints so retrieval / citation
+                # code can identify the document format without re-parsing the
+                # file extension from object_key every time.
+                "source_type": page.get("source_type", ""),
+                "sheet_name":  page.get("sheet_name", "") if page.get("source_type") == "xlsx" else "",
             }
 
             all_chunks.append(
@@ -133,6 +168,7 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
                     "section_title": section_title,
                     "vector_version": VECTOR_VERSION,
                     "chunk_text": chunk_text_value,
+                    "source_type": page.get("source_type", ""),
                 }
             )
 

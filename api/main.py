@@ -358,7 +358,7 @@ def process_minio_event(payload):
 
 @app.post("/query")
 def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return full response when true")):
-    full = rag_answer(req.query)
+    full = rag_answer(req.query, req.query)
 
     if debug:
         return full

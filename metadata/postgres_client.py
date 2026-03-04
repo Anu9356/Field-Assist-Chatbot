@@ -1,5 +1,6 @@
 # metadata/postgres_client.py
 import os
+import re
 import json
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional
@@ -43,7 +44,6 @@ _pool: Optional[psycopg2_pool.SimpleConnectionPool] = None
 def _get_pool() -> psycopg2_pool.SimpleConnectionPool:
     global _pool
     if _pool is None:
-        # best-effort dsn host preview
         try:
             host_part = _DSN.split("@", 1)[-1]
         except Exception:
@@ -424,10 +424,6 @@ def insert_document(
 
 
 def fetch_related_document_ids(document_ids: List[str]) -> List[str]:
-    """
-    Fetch documents related via relationship graph.
-    Treated as bidirectional: walks both source and target edges.
-    """
     if not document_ids:
         return []
 
@@ -449,7 +445,6 @@ def fetch_related_document_ids(document_ids: List[str]) -> List[str]:
             )
             rows = cur.fetchall() or []
 
-    # rows are tuples in normal cursor
     out = []
     for r in rows:
         rid = r[0]
@@ -459,7 +454,6 @@ def fetch_related_document_ids(document_ids: List[str]) -> List[str]:
 
 
 def fetch_domains_by_document_ids(document_ids: List[str]) -> Dict[str, str]:
-    """Returns mapping: document_id -> domain"""
     if not document_ids:
         return {}
 
@@ -559,8 +553,46 @@ def cleanup_old_events(days: int = 30) -> int:
 
 
 # --------------------------------------------------
-# Keyword search fallback (optional use)
+# Keyword search fallback (used by retriever hybrid fallback)
 # --------------------------------------------------
+
+def _tokenize_for_ilike(q: str) -> List[str]:
+    """
+    Tokenize a query into useful ILIKE tokens.
+    Handles units/symbols so queries like "L/min" don't kill matching.
+    """
+    q = (q or "").strip().lower()
+    if not q:
+        return []
+
+    # Normalize common unit patterns
+    q = q.replace("l/min", "l min").replace("lpm", "lpm")
+    q = q.replace("mω", "mohm").replace("mΩ", "mohm").replace("mohm", "mohm")
+    q = q.replace("/", " ").replace("–", " ").replace("-", " ")
+
+    raw = re.split(r"\s+", q)
+    tokens: List[str] = []
+    for t in raw:
+        t = re.sub(r"[^\w.]", "", t)  # keep letters/numbers/underscore/dot
+        if len(t) >= 3:
+            tokens.append(t)
+
+    # Keep the most meaningful tokens (avoid huge OR clause)
+    stop = {"what", "is", "the", "of", "for", "a", "an", "to", "in", "on", "and", "at", "during"}
+    tokens = [t for t in tokens if t not in stop]
+
+    # unique + cap
+    out = []
+    seen = set()
+    for t in tokens:
+        if t not in seen:
+            seen.add(t)
+            out.append(t)
+        if len(out) >= 8:
+            break
+
+    return out
+
 
 def keyword_search_chunks(
     query: str,
@@ -622,11 +654,19 @@ def keyword_search_chunks(
         with _conn() as conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cur:
                 cur.execute(sql, params2)
-                return cur.fetchall() or []
+                rows = cur.fetchall() or []
+                if rows:
+                    return rows
     except Exception:
         logger.warning("Postgres FTS search failed; trying ILIKE fallback", exc_info=True)
 
-    # ILIKE fallback
+    # -----------------------------
+    # Improved ILIKE fallback (token OR)
+    # -----------------------------
+    tokens = _tokenize_for_ilike(q)
+    if not tokens:
+        tokens = [q]
+
     sql2_where = []
     params3: List[Any] = []
 
@@ -637,8 +677,13 @@ def keyword_search_chunks(
         sql2_where.append("document_name = %s")
         params3.append(document_name)
 
-    sql2_where.append("chunk_text ILIKE %s")
-    params3.append(f"%{q}%")
+    # Build OR clause: (chunk_text ILIKE %tok1% OR chunk_text ILIKE %tok2% ...)
+    or_clauses = []
+    for t in tokens:
+        or_clauses.append("chunk_text ILIKE %s")
+        params3.append(f"%{t}%")
+
+    sql2_where.append("(" + " OR ".join(or_clauses) + ")")
 
     where2 = " AND ".join(sql2_where)
 
@@ -668,6 +713,12 @@ def keyword_search_chunks(
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(sql2, params3)
             return cur.fetchall() or []
+
+
+# --------------------------------------------------
+# Chat session + memory helpers
+# --------------------------------------------------
+
 def create_chat_session(title: str = "New Chat") -> str:
     session_id = str(uuid.uuid4())
     expires_at = datetime.utcnow() + timedelta(days=7)
@@ -683,6 +734,7 @@ def create_chat_session(title: str = "New Chat") -> str:
 
     return session_id
 
+
 def insert_chat_message(session_id: str, role: str, content: str) -> None:
     q = """
     INSERT INTO chat_messages (id, session_id, role, content)
@@ -692,12 +744,11 @@ def insert_chat_message(session_id: str, role: str, content: str) -> None:
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(q, (str(uuid.uuid4()), session_id, role, content))
-
-            # Update session timestamp
             cur.execute(
                 "UPDATE chat_sessions SET updated_at = NOW() WHERE id = %s;",
                 (session_id,)
             )
+
 
 def get_last_messages(session_id: str, limit: int = 6):
     q = """
@@ -715,6 +766,7 @@ def get_last_messages(session_id: str, limit: int = 6):
 
     return list(reversed(rows))
 
+
 def get_full_chat_history(session_id: str):
     q = """
     SELECT role, content, created_at
@@ -727,7 +779,8 @@ def get_full_chat_history(session_id: str):
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(q, (session_id,))
             return cur.fetchall() or []
-        
+
+
 def list_active_sessions():
     q = """
     SELECT id, title, updated_at

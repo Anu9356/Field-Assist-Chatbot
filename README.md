@@ -3,9 +3,6 @@
 
 ## 📂 Project Folder Structure
 
-
-## 📂 Project Folder Structure
-
 field-assist/
 ├── api/
 │ ├── main.py # FastAPI app & routes
@@ -23,6 +20,9 @@ field-assist/
   └── metadata_enricher.py
   └── relationship_builder.py
 │ └── equipment_linker.py
+  └── xlsx_loader.py          
+│ ├── docx_loader.py          
+│ └── loader_factory.py       
 
 ├── retrieval/
 │ ├── retriever.py # Dense retrieval from Qdrant

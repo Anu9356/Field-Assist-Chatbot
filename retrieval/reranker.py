@@ -1,4 +1,5 @@
 # retrieval/reranker.py
+import os
 import time
 from typing import List, Dict, Any, Optional, Tuple
 
@@ -9,7 +10,6 @@ from api.logger import get_logger
 from config import (
     RERANKER_MODEL,
     RERANKER_TOP_K,
-    RERANKER_MIN_SCORE,
     RERANKER_BATCH_SIZE,
 )
 
@@ -17,6 +17,8 @@ logger = get_logger("retrieval.reranker")
 
 _reranker_model: Optional[CrossEncoder] = None
 _reranker_device: Optional[str] = None
+
+RERANKER_GAP_THRESHOLD = float(os.getenv("RERANKER_GAP_THRESHOLD", "3.0"))
 
 
 def get_reranker() -> CrossEncoder:
@@ -35,7 +37,6 @@ def get_reranker() -> CrossEncoder:
         device = "cpu"
 
     logger.info("Loading reranker", extra={"model": RERANKER_MODEL, "device": device})
-
     _reranker_model = CrossEncoder(RERANKER_MODEL, device=device, trust_remote_code=False)
 
     try:
@@ -51,18 +52,13 @@ def get_reranker() -> CrossEncoder:
 
 
 def _build_rerank_text(chunk: Dict[str, Any]) -> str:
-    """
-    Build text used for cross-encoder ranking.
-    IMPORTANT: if the actual chunk text is empty, return empty so we skip it
-    (ranking only a header isn't useful and can distort scoring).
-    """
     payload = chunk.get("payload") or chunk.get("metadata") or {}
     text = (payload.get("text") or chunk.get("text") or "").strip()
 
     if not text:
         return ""
 
-    section = (payload.get("section_title") or "").strip()
+    section     = (payload.get("section_title") or "").strip()
     page_number = payload.get("page_number")
     total_pages = payload.get("total_pages")
 
@@ -73,30 +69,34 @@ def _build_rerank_text(chunk: Dict[str, Any]) -> str:
         page_str = str(page_number)
 
     header_parts = []
-    if section:
+    if section and section not in ("Unknown Section", ""):
         header_parts.append(f"SECTION: {section}")
     if page_str:
         header_parts.append(f"PAGE: {page_str}")
 
     header = "\n".join(header_parts).strip()
-    if header:
-        return header + "\n\n" + text
-
-    return text
+    return (header + "\n\n" + text) if header else text
 
 
 def rerank(
     query: str,
     chunks: List[Dict[str, Any]],
     top_k: int = RERANKER_TOP_K,
-    min_score_threshold: float = RERANKER_MIN_SCORE,
+    min_score_threshold: float = -100.0,
     batch_size: int = RERANKER_BATCH_SIZE,
     return_scores: bool = False,
     show_progress_bar: bool = False,
+    gap_threshold_override: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
+    """
+    Rerank chunks using cross-encoder scores.
+
+    gap_threshold_override: if provided, overrides RERANKER_GAP_THRESHOLD.
+        Pass 100.0 to effectively disable gap filtering (all chunks pass).
+        Used by count/total queries which need all chunks for accurate counting.
+    """
     if not chunks:
         return []
-
     if not query or not query.strip():
         return chunks[:top_k]
 
@@ -109,12 +109,9 @@ def rerank(
         rerank_text = _build_rerank_text(c)
         if not rerank_text:
             continue
-
-        # Normalize payload.text (used later in RAG context builder)
         if "payload" not in c or c["payload"] is None:
             c["payload"] = {}
         c["payload"]["text"] = (c["payload"].get("text") or c.get("text") or "").strip()
-
         pairs.append([query.strip(), rerank_text])
         kept_chunks.append(c)
 
@@ -124,49 +121,72 @@ def rerank(
     start = time.perf_counter()
 
     try:
-        scores = reranker.predict(pairs, batch_size=batch_size, show_progress_bar=show_progress_bar)
-        scored: List[Tuple[float, Dict[str, Any]]] = list(zip([float(s) for s in scores], kept_chunks))
-        scored.sort(key=lambda x: x[0], reverse=True)
+        raw_scores = reranker.predict(
+            pairs,
+            batch_size=batch_size,
+            show_progress_bar=show_progress_bar,
+        )
 
-        # Debug stats
-        s_vals = [s for s, _ in scored]
-        s_min = min(s_vals) if s_vals else None
-        s_max = max(s_vals) if s_vals else None
+        scored: List[Tuple[float, Dict[str, Any]]] = sorted(
+            zip([float(s) for s in raw_scores], kept_chunks),
+            key=lambda x: x[0],
+            reverse=True,
+        )
 
-        # Apply threshold
-        filtered = [(s, c) for (s, c) in scored if s >= float(min_score_threshold)]
-        filtered = filtered[:top_k]
+        s_vals    = [s for s, _ in scored]
+        top_score = s_vals[0] if s_vals else 0.0
 
-        # ✅ SAFETY: if threshold removed everything, fallback to top_k best anyway
+        score_map = [
+            {
+                "doc":     (c.get("payload") or {}).get("object_key", "?"),
+                "section": (c.get("payload") or {}).get("section_title", "?"),
+                "score":   round(s, 3),
+            }
+            for s, c in scored
+        ]
+        logger.info("Reranker raw scores", extra={"scores": score_map})
+
+        # Gap filter — can be overridden per call
+        gap_threshold = gap_threshold_override if gap_threshold_override is not None \
+                        else RERANKER_GAP_THRESHOLD
+        gap_floor     = top_score - gap_threshold
+        after_gap     = [(s, c) for s, c in scored if s >= gap_floor]
+
+        logger.info(
+            "Gap filter",
+            extra={
+                "top_score":     round(top_score, 3),
+                "gap_threshold": gap_threshold,
+                "gap_floor":     round(gap_floor, 3),
+                "before":        len(scored),
+                "after":         len(after_gap),
+                "override":      gap_threshold_override is not None,
+            },
+        )
+
+        filtered = after_gap[:top_k]
+
         if not filtered:
             logger.warning(
-                "Reranker threshold filtered all results; falling back to top_k without threshold",
-                extra={
-                    "min_score_threshold": float(min_score_threshold),
-                    "score_min": s_min,
-                    "score_max": s_max,
-                    "kept": len(kept_chunks),
-                    "top_k": top_k,
-                },
+                "Gap filter removed all results — returning single best chunk.",
+                extra={"top_score": round(top_score, 3), "gap_threshold": gap_threshold},
             )
-            filtered = scored[:top_k]
+            filtered = scored[:1]
 
-        out = [c for (s, c) in filtered]
+        out = [c for _, c in filtered]
 
         if return_scores:
-            for (s, c) in filtered:
+            for s, c in filtered:
                 c["rerank_score"] = round(float(s), 4)
 
         logger.info(
             "Reranking done",
             extra={
-                "input": len(chunks),
-                "kept": len(kept_chunks),
-                "returned": len(out),
-                "min_score_threshold": float(min_score_threshold),
-                "score_min": s_min,
-                "score_max": s_max,
-                "time_s": round(time.perf_counter() - start, 2),
+                "input":     len(chunks),
+                "returned":  len(out),
+                "top_score": round(top_score, 3),
+                "gap_floor": round(gap_floor, 3),
+                "time_s":    round(time.perf_counter() - start, 2),
             },
         )
 
@@ -174,5 +194,4 @@ def rerank(
 
     except Exception:
         logger.error("Reranking failed", exc_info=True)
-        # Fail-open: return top_k original chunks
         return chunks[:top_k]

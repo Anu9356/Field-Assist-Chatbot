@@ -1,9 +1,38 @@
 import React, { useState, useMemo } from 'react';
-import { Edit2, Trash2, Eye, ArrowUp, ArrowDown, Loader2 } from 'lucide-react';
+import { Edit2, Trash2, Eye, ArrowUp, ArrowDown, Loader2, FileText, FileSpreadsheet, FileImage, File } from 'lucide-react';
 import type { Document } from '../../../types';
 import { MetadataModal } from '../metadata_modal/metadata'; 
 import { api } from '../../../services/api'; 
 import styles from './document_list.module.css';
+
+// ── File-type badge helper ────────────────────────────────────────────────────
+const FILE_TYPE_CONFIG: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
+  pdf:  { label: 'PDF',  color: '#ef4444', icon: <FileText  size={12} /> },
+  docx: { label: 'DOCX', color: '#3b82f6', icon: <FileText  size={12} /> },
+  xlsx: { label: 'XLSX', color: '#22c55e', icon: <FileSpreadsheet size={12} /> },
+  txt:  { label: 'TXT',  color: '#8b5cf6', icon: <FileText  size={12} /> },
+  png:  { label: 'PNG',  color: '#f59e0b', icon: <FileImage size={12} /> },
+  jpg:  { label: 'JPG',  color: '#f59e0b', icon: <FileImage size={12} /> },
+  jpeg: { label: 'JPEG', color: '#f59e0b', icon: <FileImage size={12} /> },
+};
+
+const FileTypeBadge: React.FC<{ filename: string }> = ({ filename }) => {
+  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+  const cfg = FILE_TYPE_CONFIG[ext];
+  if (!cfg) return <span style={{ fontSize: 11, color: '#9ca3af' }}><File size={12} style={{ display:'inline', marginRight:2 }} />{ext.toUpperCase() || 'FILE'}</span>;
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 3,
+      fontSize: 11, fontWeight: 600, letterSpacing: '0.04em',
+      padding: '1px 7px', borderRadius: 4,
+      backgroundColor: cfg.color + '22',
+      color: cfg.color,
+      border: `1px solid ${cfg.color}44`,
+    }}>
+      {cfg.icon}{cfg.label}
+    </span>
+  );
+};
 
 interface Props {
   documents: Document[];
@@ -82,6 +111,7 @@ export const DocumentList: React.FC<Props> = ({ documents, onRefresh, onUpdate }
         <thead>
           <tr>
             <th className={styles.th} onClick={() => handleHeaderClick('name')}>Name <SortIcon field="name"/></th>
+            <th className={styles.th}>Type</th>
             <th className={styles.th}>Tags</th>
             <th className={styles.th} onClick={() => handleHeaderClick('size')}>Size <SortIcon field="size"/></th>
             <th className={styles.th} onClick={() => handleHeaderClick('status')}>Status <SortIcon field="status"/></th>
@@ -97,6 +127,9 @@ export const DocumentList: React.FC<Props> = ({ documents, onRefresh, onUpdate }
                 <div className="text-xs text-gray-500">
                     {doc.uploaded_at ? doc.uploaded_at.split('T')[0] : 'Just now'}
                 </div>
+              </td>
+              <td className={styles.td}>
+                <FileTypeBadge filename={doc.name} />
               </td>
               <td className={styles.td}>
                 {doc.tags?.slice(0, 2).map(tag => <span key={tag} className={styles.tag}>{tag}</span>)}
