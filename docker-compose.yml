@@ -106,9 +106,23 @@ services:
       - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
     restart: unless-stopped
 
+  n8n:
+    image: n8nio/n8n:latest
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_HOST=0.0.0.0
+      - N8N_PORT=5678
+      - WEBHOOK_URL=http://n8n:5678/
+    volumes:
+      - n8n_data:/home/node/.n8n
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   qdrant_data:
   minio_data:
   hf_cache:
   pgadmin_data:
+  n8n_data:
+

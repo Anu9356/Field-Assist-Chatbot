@@ -27,6 +27,7 @@ export interface Message {
   suggestions?: string[];
   is_error?: boolean;
   feedback?: 'positive' | 'negative' | null;
+  analysis?: string;
 }
 
 export interface ChatSession {

@@ -14,6 +14,8 @@ from pydantic import BaseModel
 from api.logger import get_logger
 from config import MINIO_BUCKET
 
+from integration.n8n_client import send_to_n8n
+from fastapi import BackgroundTasks
 from ingestion.minio_client import (
     ensure_bucket,
     download_object,
@@ -360,6 +362,31 @@ def process_minio_event(payload):
 def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return full response when true")):
     full = rag_answer(req.query, req.query)
 
+    n8n_payload = {
+        "name_of_technician": "Anubhav Dhage",
+        "technician_id": "TC001",
+        "task_id": "TASK1",
+        "scession_id": "xyz",
+        "task_name": "handelling sf6 gas",
+        "task_description": "this task contain handeling the sf6 gas and the corresponding equipment by going to the location",
+        "location": "pune",
+
+        "query": req.query,
+        "answer": full.get("answer"),
+
+        "confidence_score": full.get("confidence_score", 0),
+        "confidence_label": full.get("confidence_label", "LOW"),
+        "confidence_reason": full.get("confidence_reason", ""),
+
+        "citations": full.get("citations", []),
+        "highlighted_pdf_url": full.get("highlighted_pdf_url"),
+        "time_taken_seconds": (
+            (full.get("timing") or {}).get("total_s")
+        )
+    }
+
+    n8n_response = send_to_n8n(n8n_payload)
+
     if debug:
         return full
 
@@ -372,6 +399,7 @@ def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return 
         "citations": (full.get("citations") or [])[:3],
         "highlighted_pdf_url": full.get("highlighted_pdf_url"),
         "time_taken_seconds": meta.get("duration_seconds"),
+        "n8n_response": n8n_response,
     }
 
 

@@ -15,7 +15,7 @@ import styles from './message_bubble.module.css';
 
 import { 
   Volume2, StopCircle, Clipboard, Check, AlertTriangle, 
-  ChevronDown, ChevronRight, BookOpen, ThumbsUp, ThumbsDown 
+  ChevronDown, ChevronRight, BookOpen, ThumbsUp, ThumbsDown, Activity
 } from 'lucide-react';
 
 interface MessageBubbleProps {
@@ -28,6 +28,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   const { set_viewing_citation, submit_feedback } = use_chat();
   const [copied, setCopied] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [analysisOpen, setAnalysisOpen] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
 
   const isThisBubbleSpeaking = is_speaking && activeMessageId === message.id;
@@ -180,13 +181,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
                 {message.citations.map((cit) => (
                   <button 
                     key={cit.id}
-                    onClick={() => {
-                        console.log("Viewing citation:", cit); // Debug log
-                        set_viewing_citation(cit);
-                    }}
+                    onClick={() => { set_viewing_citation(cit) }}
                     className={clsx(
                       styles.sourceItem, 
-                      "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:border-blue-400 dark:hover:border-blue-500 shadow-sm"
+                      "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:border-blue-400 dark:hover:border-blue-500 shadow-sm text-left"
                     )}
                   >
                     <div className={styles.sourceTitle}>
@@ -197,7 +195,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
                         Page {cit.page_number}
                       </span>
                     </div>
-                    <p className={clsx(styles.previewText, "text-gray-500 dark:text-gray-400 line-clamp-2")}>
+                    <p className={clsx(styles.previewText, "text-gray-500 dark:text-gray-400 line-clamp-2 mt-1")}>
                       "{cit.preview_text}"
                     </p>
                   </button>
@@ -206,6 +204,36 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
             )}
           </div>
         )}
+
+        {!is_user && message.analysis && (
+          <div className={clsx(styles.sourcesSection, "border-t border-gray-100 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/30")}>
+            <button 
+              onClick={() => setAnalysisOpen(!analysisOpen)} 
+              className={clsx(styles.accordionHeader, "text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700/50")}
+            >
+              <div className="flex items-center gap-2">
+                <Activity size={14} className="text-purple-500" />
+                <span className="font-medium text-xs uppercase tracking-wider">Analysis Done in Backend</span>
+              </div>
+              {analysisOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+            
+            {analysisOpen && (
+              <div className="p-3 text-xs text-gray-600 dark:text-gray-400 font-mono bg-gray-100/50 dark:bg-gray-900/50 max-h-60 overflow-y-auto rounded-b-lg border-t border-gray-100 dark:border-gray-700">
+                <ReactMarkdown 
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    p: ({node, ...props}) => <p className="mb-2 last:mb-0" {...props} />,
+                    pre: ({node, ...props}) => <pre className="whitespace-pre-wrap break-words" {...props} />
+                  }}
+                >
+                  {message.analysis}
+                </ReactMarkdown>
+              </div>
+            )}
+          </div>
+        )}
+
       </div>
 
       <FeedbackModal 

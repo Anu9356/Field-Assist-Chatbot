@@ -33,13 +33,19 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
   return (
     <footer className={clsx(
       styles.footer, 
-      "bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700" // <--- FIXED
+      // Added 'relative' here to anchor the floating bubble!
+      "relative bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700" 
     )}>
-      {/* Countdown Overlay */}
+      
+      {/* Countdown Overlay (Will now float perfectly!) */}
       {countdown !== null && (
         <div className={styles.countdownOverlay}>
-          <span className={styles.countdownLabel}>Sending in <span className={styles.countdownNumber}>{countdown}</span>...</span>
-          <button onClick={onCancelCountdown} className={styles.cancelButton}><X className="w-4 h-4" /></button>
+          <span className={styles.countdownLabel}>
+            Sending in <span className={styles.countdownNumber}>{countdown}</span>...
+          </span>
+          <button onClick={onCancelCountdown} className={styles.cancelButton}>
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -49,7 +55,9 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
           <div className={styles.errorContent}>
             <AlertCircle className="w-4 h-4" /><span>{voiceError}</span>
           </div>
-          <button onClick={onClearError} className={styles.closeErrorButton}><X className="w-4 h-4" /></button>
+          <button onClick={onClearError} className={styles.closeErrorButton}>
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -65,10 +73,10 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                  : "text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700"
              )}
            >
-             <Zap className="w-3.5 h-3.5" /> 
+             <Zap className="w-4 h-4" /> 
            </button>
            <button type="button" onClick={onMicClick} className={clsx("p-3 rounded-full shadow-lg transition-all flex items-center justify-center", isListening ? "bg-red-500 animate-pulse scale-110" : "bg-blue-600 hover:bg-blue-700")}>
-             {isListening ? <MicOff className="w-6 h-6 text-white" /> : <Mic className="w-6 h-6 text-white" />}
+             {isListening ? <MicOff className="w-5 h-5 text-white" /> : <Mic className="w-5 h-5 text-white" />}
            </button>
         </div>
 
