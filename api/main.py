@@ -3,6 +3,7 @@ import io
 import logging
 import os
 import time
+import json
 from urllib.parse import unquote_plus
 from typing import List, Optional, Dict
 
@@ -14,10 +15,14 @@ from pydantic import BaseModel
 from api.logger import get_logger
 from config import MINIO_BUCKET
 
+from integration.n8n_client import send_to_n8n
+from fastapi import BackgroundTasks
 from ingestion.minio_client import (
     ensure_bucket,
     download_object,
-    minio_client as raw_minio_client,
+    delete_object, 
+    list_objects,
+    minio_client as raw_minio_client
 )
 
 from ingestion.ingestion_pipeline import ingest
@@ -30,6 +35,7 @@ from metadata.postgres_client import (
     mark_event_done,
     mark_event_failed,
     write_dead_letter,
+    delete_document,
     delete_by_object_key,
     init_extended_schema,
     create_chat_session,
@@ -321,7 +327,7 @@ def process_minio_event(payload):
 
                 startup_logger.info(
                     "Replaced existing document",
-                    extra={"object_key": object_key, "deleted_chunks": len(old_hashes)},
+                    extra={"object_key": object_key, "deleted_chunks": len(old_hashes or [])},
                 )
 
                 startup_logger.info("Downloading from MinIO", extra={"object_key": object_key})
@@ -360,6 +366,31 @@ def process_minio_event(payload):
 def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return full response when true")):
     full = rag_answer(req.query, req.query)
 
+    n8n_payload = {
+        "name_of_technician": "Anubhav Dhage",
+        "technician_id": "TC001",
+        "task_id": "TASK1",
+        "scession_id": "xyz",
+        "task_name": "handelling sf6 gas",
+        "task_description": "this task contain handeling the sf6 gas and the corresponding equipment by going to the location",
+        "location": "pune",
+
+        "query": req.query,
+        "answer": full.get("answer"),
+
+        "confidence_score": full.get("confidence_score", 0),
+        "confidence_label": full.get("confidence_label", "LOW"),
+        "confidence_reason": full.get("confidence_reason", ""),
+
+        "citations": full.get("citations", []),
+        "highlighted_pdf_url": full.get("highlighted_pdf_url"),
+        "time_taken_seconds": (
+            (full.get("timing") or {}).get("total_s")
+        )
+    }
+
+    n8n_response = send_to_n8n(n8n_payload)
+
     if debug:
         return full
 
@@ -372,6 +403,7 @@ def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return 
         "citations": (full.get("citations") or [])[:3],
         "highlighted_pdf_url": full.get("highlighted_pdf_url"),
         "time_taken_seconds": meta.get("duration_seconds"),
+        "n8n_response": n8n_response,
     }
 
 
@@ -477,6 +509,147 @@ async def upload_documents(files: List[UploadFile] = File(...)):
             )
 
     return uploaded
+
+
+@app.post("/admin/reindex")
+def admin_reindex(prefix: Optional[str] = None, limit: Optional[int] = None):
+    bucket = MINIO_BUCKET
+
+    try:
+        object_keys = list_objects(bucket=bucket, prefix=prefix)
+    except Exception:
+        admin_logger.exception("Failed to list objects from MinIO")
+        raise HTTPException(status_code=500, detail="Failed to list objects from MinIO")
+
+    object_keys = [k for k in object_keys if not (k or "").startswith(HIGHLIGHT_PREFIX)]
+    if limit:
+        object_keys = object_keys[:limit]
+
+    if not object_keys:
+        return {"status": "no_objects", "bucket": bucket, "prefix": prefix, "count": 0}
+
+    success = 0
+    failures = []
+
+    for key in object_keys:
+        try:
+            old_hashes = delete_by_object_key(key)
+            if old_hashes:
+                delete_vectors(old_hashes)
+            delete_vectors_by_object_key(key)
+
+            local_path = download_object(bucket, key)
+            ingest(
+                file_path=local_path,
+                document_name=key,
+                bucket=bucket,
+                object_key=key,
+                etag="",
+            )
+            success += 1
+        except Exception as e:
+            admin_logger.exception("Reindex failed for object", extra={"object_key": key})
+            failures.append({"object_key": key, "error": str(e)})
+
+    return {
+        "status": "completed",
+        "bucket": bucket,
+        "prefix": prefix,
+        "total": len(object_keys),
+        "success": success,
+        "failed": failures[:20],
+    }
+
+
+@app.delete("/admin/document")
+def admin_delete_document(
+    document_name: str = Query(..., description="FULL MinIO object_key stored in chunk_metadata.document_name"),
+    delete_from_minio: bool = Query(True, description="Also delete the original object from MinIO"),
+    bucket: str = Query(None, description="MinIO bucket (defaults to MINIO_BUCKET)"),
+):
+    """
+    CASCADE DELETE a document across all tables:
+    - document_relationships
+    - document_equipment  
+    - chunk_metadata
+    - documents
+    - orphaned equipment entries
+    - Qdrant vectors
+    - (optional) MinIO object
+    """
+    from metadata.postgres_client import delete_document_cascade
+    
+    bucket = bucket or MINIO_BUCKET
+    object_key = document_name
+    
+    # Define vector deletion callback
+    def delete_vectors_fn(content_hashes):
+        if content_hashes:
+            delete_vectors(content_hashes)
+            delete_vectors_by_object_key(object_key)
+    
+    # Cascade delete from all tables + vectors
+    result = delete_document_cascade(
+        object_key=object_key,
+        delete_vectors_callback=delete_vectors_fn
+    )
+    
+    # Optionally delete from MinIO
+    if delete_from_minio:
+        try:
+            delete_object(bucket, object_key)
+            result["deleted_from_minio"] = True
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Deleted from DB/Qdrant, but MinIO deletion failed: {str(e)}",
+            )
+    else:
+        result["deleted_from_minio"] = False
+    
+    result["bucket"] = bucket
+    result["status"] = "cascade_delete_complete"
+    
+    return result
+
+@app.post("/admin/document/update")
+def admin_update_document(
+    object_key: str = Query(..., description="MinIO object key to re-ingest"),
+    bucket: str = Query(None, description="MinIO bucket (defaults to MINIO_BUCKET)"),
+):
+    bucket = bucket or MINIO_BUCKET
+    document_name = object_key
+
+    old_hashes = delete_by_object_key(object_key)
+    if old_hashes:
+        delete_vectors(old_hashes)
+    delete_vectors_by_object_key(object_key)
+
+    try:
+        local_path = download_object(bucket, object_key)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to download from MinIO: {str(e)}")
+
+    try:
+        ingest(
+            file_path=local_path,
+            document_name=document_name,
+            bucket=bucket,
+            object_key=object_key,
+            etag="",
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Re-ingestion failed: {str(e)}")
+
+    return {
+        "status": "updated",
+        "document_name": document_name,
+        "bucket": bucket,
+        "object_key": object_key,
+        "previous_chunks_deleted": len(old_hashes or []),
+    }
+
+
 
 @app.get("/admin/self-check")
 def self_check():
