@@ -1,7 +1,7 @@
 # ingestion/relationship_builder.py
 
 from typing import Optional
-from metadata.postgres_client import _conn
+from metadata.db import _conn
 from api.logger import get_logger
 
 logger = get_logger("relationship.builder")

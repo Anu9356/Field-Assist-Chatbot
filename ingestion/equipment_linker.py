@@ -2,7 +2,7 @@
 
 import re
 from typing import List, Dict
-from metadata.postgres_client import _conn
+from metadata.db import _conn
 from api.logger import get_logger
 from typing import Optional
 
