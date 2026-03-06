@@ -1,0 +1,95 @@
+{
+  "name": "Weather check",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "location"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -256,
+        -128
+      ],
+      "id": "7c0947f9-6913-4a2a-b55e-d683914c1c45",
+      "name": "When Executed by Another Workflow",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "cityName": "={{ $json.location }}"
+      },
+      "type": "n8n-nodes-base.openWeatherMap",
+      "typeVersion": 1,
+      "position": [
+        192,
+        -128
+      ],
+      "id": "b46ed35f-298f-4246-b551-56cda25fd06a",
+      "name": "OpenWeatherMap",
+      "credentials": {
+        "openWeatherMapApi": {
+          "id": "flHkMKfbd6xLAWnN",
+          "name": "OpenWeatherMap account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// OpenWeather response comes as an array with one object\nconst weatherData = Array.isArray($json) ? $json[0] : $json;\n\n// Extract values safely\nconst location = weatherData.name || \"Unknown location\";\nconst description = weatherData.weather?.[0]?.description || \"N/A\";\nconst tempC = weatherData.main?.temp ?? null;\nconst humidity = weatherData.main?.humidity ?? null;\nconst windSpeed = weatherData.wind?.speed ?? 0; // m/s\nconst visibility = weatherData.visibility ?? 0; // meters\nconst clouds = weatherData.clouds?.all ?? 0;\n\n// Define field safety thresholds\nconst unsafe =\n  windSpeed > 15 ||        // strong winds (m/s)\n  visibility < 3000 ||     // low visibility\n  clouds > 90;             // extreme cloud cover\n\n// Messages\nconst message = unsafe\n  ? \"Weather conditions are NOT safe for field operations.\"\n  : \"Weather conditions are safe for field operations.\";\n\nlet reasoning = \"Weather conditions are within acceptable limits for field work.\";\n\nif (unsafe) {\n  const reasons = [];\n  if (windSpeed > 15) reasons.push(`high wind speed (${windSpeed} m/s)`);\n  if (visibility < 3000) reasons.push(`low visibility (${visibility} m)`);\n  if (clouds > 90) reasons.push(`extreme cloud cover (${clouds}%)`);\n  reasoning = `Field work is not recommended due to ${reasons.join(\" and \")}.`;\n}\n\n// Final structured output (THIS is what gets merged + sent to backend)\nreturn [{\n  action_type: \"WEATHER_CHECK\",\n  status: unsafe ? \"UNSAFE\" : \"SAFE\",\n  decision: unsafe ? \"BLOCK_FIELD_WORK\" : \"PROCEED_FIELD_WORK\",\n  message,\n  reasoning,\n  details: {\n    location,\n    weather_description: description,\n    temperature_celsius: tempC,\n    humidity_percent: humidity,\n    wind_speed_mps: windSpeed,\n    visibility_meters: visibility,\n    cloud_coverage_percent: clouds\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        656,
+        -128
+      ],
+      "id": "457ecf70-eb4e-4e40-8d7b-7ec85371c660",
+      "name": "Code in JavaScript2"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "OpenWeatherMap": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "OpenWeatherMap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "7cd205d7-80d3-461f-a5f8-de301ab26cfb",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1f68ac979afc4941bede1ee51b4b82d8eec6c0bf521cf0b01ab293a2a3adf54c"
+  },
+  "id": "EPSeVzBuYOqcXnjw",
+  "tags": []
+}

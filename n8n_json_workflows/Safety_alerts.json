@@ -1,0 +1,284 @@
+{
+  "name": "Safety_alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query",
+              "type": "any"
+            },
+            {
+              "name": "answer",
+              "type": "any"
+            },
+            {
+              "name": "citation",
+              "type": "array"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        1584,
+        144
+      ],
+      "id": "f2824153-1f9f-4410-a95b-dd99c5100f5e",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Since webhook output is an array, take first item\nconst mainData = items[0].json;\n\nconst citations = mainData.citation || [];\n\nconst results = citations.map(c => {\n  return {\n    json: {\n     query: mainData.query,\n    bucket: c.bucket,\n    object_key: c.object_key,\n    page_number: c.page_number,\n    document_id: c.document_id,\n    doc_name: c.doc_name\n    }\n  };\n});\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1824,
+        80
+      ],
+      "id": "b95857a1-867a-4cac-98bf-284b83b9ab69",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "bucketName": "={{ $json.bucket }}",
+        "fileKey": "={{ $json.object_key }}"
+      },
+      "type": "n8n-nodes-base.s3",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        -128
+      ],
+      "id": "eebe1184-a2f4-4fda-a54c-5d584987c9c2",
+      "name": "Download a file",
+      "credentials": {
+        "s3": {
+          "id": "AxzzMXo0nEgMiHao",
+          "name": "S3 account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        2208,
+        -128
+      ],
+      "id": "26a5d4b7-d10f-434b-84aa-296b28437dd6",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "jsCode": "const fullText = items[0].json.text;\n\n// Split based on \"Page X of\"\nconst pages = fullText.split(/Page\\s+\\d+\\s+of\\s+\\d+/g);\n\n// Extract page numbers separately\nconst pageNumbers = [...fullText.matchAll(/Page\\s+(\\d+)\\s+of\\s+\\d+/g)];\n\nlet results = [];\n\nfor (let i = 0; i < pageNumbers.length; i++) {\n  results.push({\n    json: {\n      page_number: parseInt(pageNumbers[i][1]),\n      page_text: pages[i + 1] // because split shifts index\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2416,
+        -128
+      ],
+      "id": "dc2dead1-2de5-463b-8234-8cf4a0567a03",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "jsCode": "const output = [];\n\n// Get citation items (3 items)\nconst citationItems = $items(\"Code in JavaScript1\"); \n// 👆 Replace with EXACT name of citation node\n\n// Get extracted PDF pages (101 items)\nconst pdfPages = items;\n\n// Compare\nfor (const citation of citationItems) {\n\n  for (const page of pdfPages) {\n\n    if (\n      citation.json.page_number === page.json.page_number\n    ) {\n\n      output.push({\n        json: {\n          document_id: citation.json.document_id,\n          doc_name: citation.json.doc_name,\n          query: citation.json.query,\n          bucket: citation.json.bucket,\n          object_key: citation.json.object_key,\n          page_number: page.json.page_number,\n          page_text: page.json.page_text\n        }\n      });\n\n    }\n  }\n}\n\nreturn output;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2624,
+        -128
+      ],
+      "id": "69bc7295-fb3e-46ed-90f8-95b82aa80a90",
+      "name": "Code in JavaScript3"
+    },
+    {
+      "parameters": {
+        "jsCode": "let combinedText = \"\";\nlet query = \"\";\nlet docNames = [];\n\nfor (const item of items) {\n  combinedText += `\\n\\n--- Document: ${item.json.doc_name} | Page: ${item.json.page_number} ---\\n`;\n  combinedText += item.json.page_text;\n  query = item.json.query;\n  docNames.push(item.json.doc_name);\n}\n\nreturn [\n  {\n    json: {\n      query,\n      combined_text: combinedText,\n      documents: [...new Set(docNames)]\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2832,
+        -128
+      ],
+      "id": "6a3e803d-f27a-43d9-9b1b-b4db1edbf07b",
+      "name": "Code in JavaScript4"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=User Question:\n{{ $json.query }}\n\nDocument Text:\n{{ $json.combined_text }}",
+        "options": {
+          "systemMessage": "You are a high-voltage substation safety expert.\n\nExtract only safety alerts and compliance requirements related to the user query.\n\nReturn:\n1. Equipment requiring SF6 handling\n2. Required certifications/training\n3. Required PPE\n4. Environmental compliance requirements\n5. Any prohibitions or critical warnings\n\nRespond in structured bullet format.\nDo not hallucinate.\nOnly use provided text."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        3040,
+        -128
+      ],
+      "id": "a39ca7e3-a0f0-43b6-a423-60b938158c52",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": "llama-3.1-8b-instant",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        2912,
+        80
+      ],
+      "id": "6f3a280a-c9e9-438a-8f1f-ebad8294f1fc",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "4qmLDfkJmb1gQnvp",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Read first item from input\nconst input = $input.first().json;\n\n// Extract raw safety alert text safely\nconst rawText =\n  input.output ||\n  input.text ||\n  input.content ||\n  input.beautifiedOutput ||\n  JSON.stringify(input, null, 2);\n\n// Decide status based on severity keywords\nlet status = \"success\";\n\nconst lowerText = rawText.toLowerCase();\n\nif (\n  lowerText.includes(\"prohibited\") ||\n  lowerText.includes(\"do not\") ||\n  lowerText.includes(\"warning\") ||\n  lowerText.includes(\"not recommended\")\n) {\n  status = \"critical\";\n} else if (\n  lowerText.includes(\"requires\") ||\n  lowerText.includes(\"training\") ||\n  lowerText.includes(\"ppe\")\n) {\n  status = \"review_required\";\n}\n\n// Final standardized SAFETY_ALERT response\nreturn [\n  {\n    json: {\n      tool: \"SAFETY_ALERT\",\n      status,\n      result: {\n        beautifiedOutput: rawText\n      }\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3392,
+        -128
+      ],
+      "id": "ad055c9c-d496-455e-b40c-387bcacd2e09",
+      "name": "Code in JavaScript5"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download a file": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript3": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript4": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Download a file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "38b3b9bc-650c-4564-b173-b77727d3e88f",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1f68ac979afc4941bede1ee51b4b82d8eec6c0bf521cf0b01ab293a2a3adf54c"
+  },
+  "id": "mcgsxET1646Fge7P",
+  "tags": []
+}

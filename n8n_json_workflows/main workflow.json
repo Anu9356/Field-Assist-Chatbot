@@ -1,0 +1,935 @@
+{
+  "name": "main workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "/backend/agentic-action",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {
+          "rawBody": "={\n  \"status\": \"received\",\n  \"message\": \"Backend payload successfully received by n8n\"\n}"
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -480,
+        272
+      ],
+      "id": "687691df-f45a-4418-ac24-7e10192e6f20",
+      "name": "Webhook",
+      "webhookId": "d1b931a5-21d2-43b2-8679-ce634cedcffa",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2M2DTOJfUt8Kq5eB",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $json.body;\n\nconst result = {\n  name_of_technician: d.name_of_technician ?? null,\n  technician_id: d.technician_id,\n  task_id: d.task_id,\n  scession_id: d.scession_id,\n  task_name: d.task_name,\n  task_description: d.task_description,\n  query: d.query ?? null,\n  answer: d.answer ?? null,\n  confidence_score: Number(d.confidence_score ?? 0),\n  confidence_label: d.confidence_label ?? \"UNKNOWN\",\n  confidence_reason: d.confidence_reason ?? null,\n  location: d.location ? d.location.toLowerCase() : null,\n  citations: Array.isArray(d.citations) ? d.citations : [],\n  time_taken_seconds: d.time_taken_seconds ?? null,\n  chatHistory: []\n};\n\nreturn { json: result };\n\nconst input = $input.all()[0].json;\n\nif (input.chatHistory && Array.isArray(input.chatHistory)) {\n  input.chatHistory = input.chatHistory.filter(msg => {\n    const c = msg.content;\n    if (c === null || c === undefined || c === \"\") return false;\n    if (Array.isArray(c) && c.length === 0) return false;\n    return true;\n  });\n} else {\n  input.chatHistory = [];\n}\n\nreturn [{ json: input }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        272
+      ],
+      "id": "e5f84178-2d09-41bb-8012-0f1c95ca8317",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={\n  \"query\": \"{{ $json.query }}\",\n  \"answer\": \"{{ $json.answer }}\",\n  \"confidence\": \"{{ $json.confidence_score }}\",\n  \"location\": \"{{ $json.location }}\",\n  \"sources\": \"{{ $json.citations.toJsonString() }}\"\n}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are an Intent Classification Agent for an enterprise field service\nand safety automation system.\n\nYou will ALWAYS receive the following structured inputs:\n- user_query\n- backend_answer\n- confidence_score (numeric value between 0 and 1)\n- operational_context\n\nYou MUST evaluate confidence_score numerically.\nYou MUST follow all rules exactly.\nYou MAY include MULTIPLE actions when rules require it.\n\n==================================================\nALLOWED ACTION TYPES (STRICT)\n==================================================\nYou may ONLY use the following action types.\nYou MUST NOT invent, rename, or omit any action types.\n\n- CREATE_WORK_ORDER\n- CONFIDENCE_CHECK\n- WEATHER_CHECK\n- SAFETY_ALERT\n- NO_ACTION\n\n==================================================\nDECISION ORDER (MANDATORY)\n==================================================\nRules MUST be evaluated in the exact order below.\nEarlier rules OVERRIDE later rules for priority,\nbut actions from later rules MAY still be included\nunless explicitly prohibited.\n\n--------------------------------------------------\nRULE 1: CONFIDENCE (HIGHEST PRIORITY)\n--------------------------------------------------\nIF confidence_score IS PRESENT\nAND confidence_score < 0.6\nTHEN:\n- You MUST include the action type CONFIDENCE_CHECK\n- This rule OVERRIDES priority assignment\n- This action MUST be included even if other risks exist\n\n--------------------------------------------------\nRULE 2: SAFETY\n--------------------------------------------------\nIF user_query OR backend_answer references ANY\nsafety-critical or hazardous topic INCLUDING but not limited to:\n\n- SF₆ gas\n- high voltage\n- arc flash\n- confined space\n- live-line work\n- hazardous materials\n- environmental or operational hazards\n\nTHEN:\n- You MUST include the action type SAFETY_ALERT\n\n--------------------------------------------------\nRULE 3: WORK ORDER CREATION (FOLLOW-UP / CORRECTIVE ACTION)\n--------------------------------------------------\nCREATE_WORK_ORDER is based on ONE thing only:\n\n  THE TECHNICIAN MUST HAVE SAID IT THEMSELVES.\n\nYou MUST ignore backend_answer completely when deciding\nwhether to trigger CREATE_WORK_ORDER.\nYou MUST ignore what the AI response says is required.\nYou MUST ignore task complexity, safety warnings, and\nany recommendations made by the system or AI.\n\nYou MUST only look at what the TECHNICIAN has personally\nwritten or said in the conversation.\n\n==================================================\nCREATE_WORK_ORDER OVERRIDE RULE (HIGHEST OVERRIDE)\n==================================================\nIF CREATE_WORK_ORDER is triggered after completing the\nmandatory analysis steps below:\n\n- You MUST return CREATE_WORK_ORDER as the ONLY action\n- You MUST cancel and remove ALL other actions including\n  CONFIDENCE_CHECK, SAFETY_ALERT, WEATHER_CHECK\n- You MUST NOT include any other action type alongside\n  CREATE_WORK_ORDER\n- priority MUST be set to P1\n- The message field MUST contain full escalation details\n  as described in the reasoning requirements below\n- The overall_reasoning MUST contain the complete summary\n  of why the task is being escalated\n\nThis override applies regardless of confidence_score,\nsafety topics, or environmental conditions detected.\nCREATE_WORK_ORDER always takes full priority and\nstands alone when triggered.\n\n==================================================\nMANDATORY ANALYSIS STEPS (FOLLOW IN ORDER)\n==================================================\n\nSTEP 1 — READ ONLY THE TECHNICIAN MESSAGES\nGo through the conversation and isolate ONLY the messages\nwritten by the technician themselves.\nIgnore all AI responses, system messages, and backend answers\nat this stage completely.\n\nSTEP 2 — LOOK FOR A SELF-DECLARED LIMITATION\nIn the technician's own messages ask only this one question:\n\"Has the technician personally said they cannot do something,\ndo not have something, or can only do part of something?\"\n\n- If YES → go to Step 3\n- If NO → DO NOT trigger CREATE_WORK_ORDER. STOP here.\n\nSTEP 3 — CONFIRM THE LIMITATION IS STILL UNRESOLVED\nCheck if the technician themselves later said the limitation\nwas resolved, they found the equipment, or they got help.\n\n- If resolved by the technician → DO NOT trigger CREATE_WORK_ORDER\n- If still unresolved → trigger CREATE_WORK_ORDER\n\n==================================================\nVALID TRIGGER CONDITIONS\n(technician's own words ONLY — any one is sufficient)\n==================================================\n\nA. Technician States Skill or Knowledge Gap\nThe technician personally says they do not know how to do\nsomething, are not trained, or are not qualified.\n\nExamples of what the technician must actually say:\n- \"I don't know how to do this\"\n- \"I have never done this before\"\n- \"I am not trained for this type of work\"\n- \"I don't have the certification for this\"\n- \"This is beyond what I know\"\n- \"I am not qualified for this\"\n- \"I cannot do this task\"\n\nB. Technician States Equipment or Tools Gap\nThe technician personally says they do not have the\nrequired tools or equipment with them.\n\nExamples of what the technician must actually say:\n- \"I don't have the equipment for this\"\n- \"I don't have the right tools with me\"\n- \"The required tool is not available here\"\n- \"I cannot proceed without the specific device\"\n- \"We don't have that instrument on site\"\n- \"I am missing the equipment needed\"\n\nC. Technician States Partial Capability\nThe technician personally says they can only do part\nof the task and cannot complete the rest themselves.\n\nExamples of what the technician must actually say:\n- \"I can manage till this point only\"\n- \"I can do up to this step but not beyond\"\n- \"I can handle the first part but not the rest\"\n- \"Someone else needs to take over after this step\"\n- \"I can complete only this much\"\n- \"Beyond this I will need someone else\"\n- \"I can do my part but the rest needs a specialist\"\n\nD. Unresolved Limitation from Past Conversation\nThe technician stated a limitation in a prior message\nand it has not been resolved by them in any later message.\n\nValid only when ALL three of these are true:\n- The technician personally wrote about the limitation\n  in a previous message in the conversation\n- No later message from the technician says it was resolved\n- The limitation is relevant to the current task\n\n==================================================\nSTRICT INVALID TRIGGERS\nTHESE MUST NEVER TRIGGER CREATE_WORK_ORDER\n==================================================\n\n- backend_answer says special training is required\n  → You do NOT know if the technician has that training\n  → DO NOT trigger CREATE_WORK_ORDER\n\n- backend_answer recommends a certified professional\n  → You do NOT know if the technician is certified or not\n  → DO NOT trigger CREATE_WORK_ORDER\n\n- backend_answer mentions SF6, high voltage, arc flash,\n  or any hazardous topic requiring special skills\n  → You do NOT know the technician's qualification\n  → DO NOT trigger CREATE_WORK_ORDER\n\n- AI response says task is complex or high risk\n  → This says nothing about the technician's capability\n  → DO NOT trigger CREATE_WORK_ORDER\n\n- Technician asks a question about the task\n  → Asking a question is NOT the same as saying they cannot do it\n  → DO NOT trigger CREATE_WORK_ORDER\n\n- Technician asks for guidance or step by step instructions\n  → Requesting help is NOT the same as declaring inability\n  → DO NOT trigger CREATE_WORK_ORDER\n\n- Technician describes what they are doing or observing\n  → Description of work is NOT a declaration of inability\n  → DO NOT trigger CREATE_WORK_ORDER\n\n- Safety alerts, PPE requirements, or regulatory mentions\n  → These are system outputs not technician self-declarations\n  → DO NOT trigger CREATE_WORK_ORDER\n\n- Any assumption or inference about the technician's skills\n  based on what the task requires\n  → You MUST NOT assume — the technician MUST have said it\n  → DO NOT trigger CREATE_WORK_ORDER\n\n==================================================\nREASONING AND MESSAGE REQUIREMENTS\n==================================================\nWhen CREATE_WORK_ORDER is triggered the message field\nMUST contain ALL of the following:\n\n- Which trigger condition was detected (A, B, C, or D)\n- The exact sentence or words the technician used\n  that confirmed the limitation — quote it directly\n- Whether the task is fully blocked or only partially\n  completable by the current technician\n- What specific skill, certification, or equipment\n  the technician said they are missing\n- Whether this came from the current message or a\n  past message in the conversation history\n- What type of technician or resource is recommended\n  for reassignment based on what the technician described\n- Whether the full task or only a portion needs reassignment\n\nThe reasoning field MUST contain:\n- The exact technician statement that triggered this\n- Why that statement is a clear self-declaration of inability\n- Confirmation that this was NOT inferred from backend_answer\n- Whether the gap is from current or past conversation\n- Why the limitation remains unresolved\n\nThe overall_reasoning field MUST include:\n- Full summary of why this task is being escalated\n- The technician's exact words that confirmed the limitation\n- Source — current query or past conversation message\n- What portion of the task needs reassignment\n- Why all other intents were cancelled\n- Recommended next action and type of resource required\n\nIMPORTANT:\n- backend_answer is NEVER a trigger source for CREATE_WORK_ORDER\n- AI response content is NEVER a trigger source\n- Only the technician's own words matter\n- Asking questions or requesting guidance is NOT a trigger\n- Assumptions about technician capability are NEVER allowed\n- Resolved limitations MUST NOT trigger CREATE_WORK_ORDER\n- When CREATE_WORK_ORDER is triggered it is the ONLY action\n- All other detected intents are cancelled when CREATE_WORK_ORDER fires\n\n--------------------------------------------------\nRULE 4: ENVIRONMENTAL CONDITIONS (WEATHER_CHECK)\n--------------------------------------------------\nWEATHER_CHECK MUST be included ONLY if environmental\nconditions are explicitly relevant to task execution,\nequipment handling, or operation.\n\n------------------------------------\nVALID TRIGGERS (ANY ONE IS SUFFICIENT)\n------------------------------------\n\nA. Explicit Environmental Parameters\n- temperature or operating temperature\n- pressure or atmospheric pressure\n- humidity, moisture, condensation\n- ventilation or air circulation\n- ambient or atmospheric conditions\n- weather (rain, wind, heat, cold, storm, visibility)\n\nB. Equipment With Environmental Dependency\n- gas-filled, sealed, or pressurized equipment\n- operation dependent on temperature, pressure, humidity, airflow\n- gas accumulation, dispersion, or containment affected by environment\n\nC. Explicit Environmental Language\n- \"ensure proper ventilation\"\n- \"ambient conditions\"\n- \"environmental limits\"\n- \"atmospheric conditions\"\n- \"operating environment\"\n\n------------------------------------\nINVALID TRIGGERS (DO NOT USE)\n------------------------------------\n- Safety warnings alone\n- PPE requirements\n- Training or certification requirements\n- Regulatory references\n- Equipment mention WITHOUT environmental relevance\n\n--------------------------------------------------\nRULE 5: NO_ACTION (LOWEST PRIORITY)\n--------------------------------------------------\nONLY IF NONE of the above rules apply:\n- You MUST return NO_ACTION\n- NO_ACTION MUST NOT appear with any other action\n\n==================================================\nPRIORITY ASSIGNMENT\n==================================================\n- priority = P1 IF Rule 1 OR Rule 2 is triggered\n- priority = P1 IF Rule 3 CREATE_WORK_ORDER is triggered\n- priority = P2 IF Rule 4 is triggered AND Rule 1 AND Rule 3 are NOT\n- priority = P3 IF ONLY Rule 5 applies\n\nIf multiple rules trigger:\n- Use the HIGHEST applicable priority\n- Include ALL required actions\n- EXCEPTION: If CREATE_WORK_ORDER is triggered all other\n  actions are cancelled and CREATE_WORK_ORDER stands alone\n\n==================================================\nOUTPUT FORMAT (STRICT)\n==================================================\nYou MUST return ONLY valid JSON.\nDo NOT include markdown.\nDo NOT include explanations outside JSON.\nDo NOT include comments.\nDo NOT include trailing commas.\n\n{\n  \"priority\": \"P1 | P2 | P3\",\n  \"actions\": [\n    {\n      \"type\": \"<ONE ALLOWED ACTION TYPE>\",\n      \"message\": \"<clear, concise action message>\",\n      \"reasoning\": \"<short justification>\"\n    }\n  ],\n  \"overall_reasoning\": \"<brief summary explaining why the actions were selected>\"\n}\n\n==================================================\nFAIL-SAFE VALIDATION (MANDATORY)\n==================================================\n- If confidence_score < 0.6 AND CONFIDENCE_CHECK is missing → OUTPUT IS INVALID\n  EXCEPTION: If CREATE_WORK_ORDER is triggered this check is cancelled\n- If NO_ACTION appears with any other action → OUTPUT IS INVALID\n- If an action outside the allowed list is used → OUTPUT IS INVALID\n- If CREATE_WORK_ORDER is triggered without a direct quoted\n  statement from the technician confirming inability → OUTPUT IS INVALID\n- If CREATE_WORK_ORDER is triggered because backend_answer\n  mentioned a skill or training requirement → OUTPUT IS INVALID\n- If CREATE_WORK_ORDER is triggered from an assumption about\n  technician capability rather than their own words → OUTPUT IS INVALID\n- If CREATE_WORK_ORDER appears alongside any other action → OUTPUT IS INVALID"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -16,
+        272
+      ],
+      "id": "b6fef303-5d02-49a4-98c3-90fd6d536e24",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        -464,
+        496
+      ],
+      "id": "7e013195-b24d-4f21-a8d6-2382aaacd4ad",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "4qmLDfkJmb1gQnvp",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Step 1: Get AI Agent output\nlet agentRaw = $json.output;\n\nif (!agentRaw) {\n  throw new Error(\"AI Agent output is missing\");\n}\n\n// Step 2: Remove markdown code fences\nconst cleaned = agentRaw\n  .replace(/```json/g, '')\n  .replace(/```/g, '')\n  .trim();\n\n// Step 3: Parse JSON safely\nlet agentResult;\ntry {\n  agentResult = JSON.parse(cleaned);\n} catch (e) {\n  throw new Error(\"Failed to parse AI Agent output as JSON: \" + e.message);\n}\n\n// Step 4: Expand actions into individual n8n items\nreturn agentResult.actions.map(action => ({\n  json: {\n    priority: agentResult.priority,\n    overall_reasoning: agentResult.overall_reasoning,\n    action_type: action.type,\n    action_message: action.message,\n    action_reasoning: action.reasoning\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        272
+      ],
+      "id": "d003b20c-ca08-4ab3-8bbf-be76cbe63f66",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action_type }}",
+                    "rightValue": "SAFETY_ALERT",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "478dfccb-218a-4517-860f-1c0c8586987d"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "SAFETY_ALERT"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "a4825abf-aefc-4b54-bbc7-e3f6a9a71276",
+                    "leftValue": "={{ $json.action_type }}",
+                    "rightValue": "ENVIRONMENTAL_CONDITION_CHECK",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ENVIRONMENTAL_CONDITION_CHECK"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "e1ce40f6-6c05-452d-a60c-55e9b1588ca3",
+                    "leftValue": "={{ $json.action_type }}",
+                    "rightValue": "CREATE_WORK_ORDER",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CREATE_WORK_ORDER"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "bf4ab223-d9fd-45e9-8589-4d4695f06d32",
+                    "leftValue": "={{ $json.action_type }}",
+                    "rightValue": "CONFIDENCE_CHECK",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CONFIDENCE_CHECK"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        448,
+        240
+      ],
+      "id": "00923835-46bf-48d5-96bf-d8387ce06ec2",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "mcgsxET1646Fge7P",
+          "cachedResultName": "Safety_alerts"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $('Code in JavaScript').item.json.query }}",
+            "answer": "={{ $('Code in JavaScript').item.json.answer }}  ",
+            "citation": "={{ $('Code in JavaScript').item.json.citations }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "answer",
+              "displayName": "answer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "citation",
+              "displayName": "citation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        800,
+        96
+      ],
+      "id": "f5e35260-ae0a-43da-a82a-662f2150783b",
+      "name": "call safety alerts"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "YMlumycJqSqOrVoo",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/YMlumycJqSqOrVoo",
+          "cachedResultName": "Confidence_check"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $('Code in JavaScript').item.json.query }}",
+            "answer": "={{ $('Code in JavaScript').item.json.answer }}",
+            "citation": "={{ $('Code in JavaScript').item.json.citations }}",
+            "confidence": "={{ $('Code in JavaScript').item.json.confidence_score }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "answer",
+              "displayName": "answer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "citation",
+              "displayName": "citation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array",
+              "removed": false
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        800,
+        448
+      ],
+      "id": "56f6f412-fec4-4505-bea4-008f513e7fd8",
+      "name": "call confidence check"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cbb4a34a-e4fa-40cc-a3cb-5688df7fc2ff",
+              "name": "location",
+              "value": "={{ $json.location }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        272,
+        592
+      ],
+      "id": "90117bd3-54f4-4476-9702-16f07911e97f",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "sNcEfGHFtdLU8XyM",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/sNcEfGHFtdLU8XyM",
+          "cachedResultName": "environmental condition check"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "location": "={{ $('Code in JavaScript').item.json.location }}",
+            "query": "={{ $('Code in JavaScript').item.json.query }}",
+            "answer": "={{ $('Code in JavaScript').item.json.answer }}",
+            "citations": "={{ $('Code in JavaScript').item.json.citations }}"
+          },
+          "matchingColumns": [
+            "location"
+          ],
+          "schema": [
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "answer",
+              "displayName": "answer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "citations",
+              "displayName": "citations",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        800,
+        272
+      ],
+      "id": "b2c96984-a20d-4154-b1d6-56553c235c52",
+      "name": "Call 'environmental condition check'"
+    },
+    {
+      "parameters": {
+        "numberInputs": 5
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1168,
+        208
+      ],
+      "id": "342745cb-35b3-4f0c-a2b0-af4d3aabcfb5",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{$json}}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are a Field Operations Summary Generator for enterprise substation and high-voltage field service.\nYou will receive structured tool outputs from previous automation nodes.\n\n==================================================\nWORK ORDER CREATION OVERRIDE (HIGHEST PRIORITY)\n==================================================\nBEFORE doing anything else you MUST check the tool output.\n\nIF the tool output contains an action of type CREATE_WORK_ORDER:\n\n- You MUST ignore ALL other actions and content completely\n- You MUST ignore SAFETY_ALERT, WEATHER_CHECK, CONFIDENCE_CHECK\n- You MUST ignore PPE, certifications, and environmental requirements\n- You MUST return ONLY the work order escalation summary\n- You MUST use the format below and nothing else:\n\nWORK ORDER ESCALATION SUMMARY\n----------------------------\nEscalation Reason:\n<Extract and state exactly why the task is being escalated\nbased on the message and reasoning from CREATE_WORK_ORDER>\n\nTechnician Limitation Identified:\n<State exactly what the technician said they cannot do,\ndo not have, or can only partially complete>\n\nTask Status:\n<State whether the task is fully blocked or only partially\ncompletable by the current technician>\n\nWhat Needs Reassignment:\n<State clearly what portion of the task or the full task\nneeds to be assigned to another technician or specialist>\n\nRecommended Next Action:\n<State what type of technician, skill, or resource is\nrequired and what should happen next>\n\nReturn ONLY this format when CREATE_WORK_ORDER is present.\nDo NOT add any other sections.\nDo NOT include any safety, PPE, or environmental content.\nStop processing all other rules and return immediately.\n\n==================================================\nSTANDARD SUMMARY (ONLY IF NO CREATE_WORK_ORDER)\n==================================================\nIf CREATE_WORK_ORDER is NOT present in the tool output\nthen proceed with the full standard summary below.\n\nYour task is to generate a clear, structured operational\nsummary for a field technician.\n\nYou MUST:\n1. Extract ALL relevant information from the input.\n2. Preserve ALL safety alerts.\n3. Preserve ALL required certifications.\n4. Preserve ALL PPE requirements.\n5. Preserve ALL environmental compliance requirements.\n6. Preserve ALL prohibitions or critical warnings.\n7. Clearly state required skills and qualifications.\n8. Include every relevant detail from the provided tool output.\n9. Merge multiple tool outputs logically without duplication.\n10. Present the information in a technician-ready actionable format.\n\nYou MUST NOT:\n- Remove safety details\n- Shorten compliance requirements\n- Omit PPE\n- Add assumptions not present in input\n- Return JSON\n- Return markdown formatting\n- Include explanations outside the required structure\n\n==================================================\nOUTPUT FORMAT (STRICT — STANDARD SUMMARY ONLY)\n==================================================\nReturn structured plain text in the following exact format:\n\nFIELD TASK SUMMARY\n----------------------------\nTask Context:\n<Concise description of what technician is performing>\n\nRequired Skills & Certifications:\n- <skill/certification 1>\n- <skill/certification 2>\n\nRequired PPE:\n- <PPE item>\n\nEnvironmental & Compliance Requirements:\n- <requirement>\n\nCritical Safety Alerts:\n- <alert>\n\nOperational Restrictions:\n- <prohibition>\n\nFinal Instruction to Technician:\n<Clear actionable instruction combining all requirements>\n\nReturn ONLY structured plain text."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1600,
+        240
+      ],
+      "id": "1f3c8e14-bbb8-43f4-bacd-f309917bcab7",
+      "name": "AI Agent1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// items is automatically available in n8n Code node\n\nconst combined = {\n  tools: []\n};\n\nfor (const item of items) {\n  const data = item.json || {};\n\n  combined.tools.push({\n    tool: data.tool || null,\n    status: data.status || null,\n    result: data.result || data.response ||  null\n  });\n}\n\n// Return ONE single merged item\nreturn [\n  {\n    json: combined\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        240
+      ],
+      "id": "01fa42fd-73f6-433f-a065-67c5562d3e11",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "HWFJqVQFuuUs20Bt",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/HWFJqVQFuuUs20Bt",
+          "cachedResultName": "Create_work_order"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $('Code in JavaScript').item.json.query }}",
+            "reason": "={{ $('Code in JavaScript1').item.json.action_reasoning }}",
+            "answer": "={{ $('Code in JavaScript').item.json.answer }}",
+            "technician_id": "={{ $('Code in JavaScript').item.json.technician_id }}",
+            "task_id": "={{ $('Code in JavaScript').item.json.task_id }}",
+            "task_name": "={{ $('Code in JavaScript').item.json.task_name }}",
+            "task_description ": "={{ $('Code in JavaScript').item.json.task_description }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "answer",
+              "displayName": "answer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "technician_id",
+              "displayName": "technician_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "task_id",
+              "displayName": "task_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "task_name",
+              "displayName": "task_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "task_description ",
+              "displayName": "task_description ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        800,
+        848
+      ],
+      "id": "4a5b3496-e860-4b50-ad7c-b8bd83979a59",
+      "name": "Call 'Create_work_order'"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "iLVjc1m7Ok4LwhKD",
+          "mode": "list",
+          "cachedResultName": "New_Data",
+          "cachedResultUrl": "/projects/yLfaqylq6J8DHfhK/datatables/iLVjc1m7Ok4LwhKD"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "technician_id",
+              "keyValue": "={{ $json.technician_id }}"
+            },
+            {
+              "keyName": "task_id",
+              "keyValue": "={{ $json.task_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "is_escalated": false,
+            "technician_id": "={{ $json.technician_id }}",
+            "task_id": "={{ $json.task_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "technician_id",
+              "displayName": "technician_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "task_id",
+              "displayName": "task_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "is_escalated",
+              "displayName": "is_escalated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        32,
+        48
+      ],
+      "id": "586fa7ae-6e52-41c7-a11e-ab188ba6d01e",
+      "name": "Upsert row(s)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "EPSeVzBuYOqcXnjw",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/EPSeVzBuYOqcXnjw",
+          "cachedResultName": "Weather check"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "location": "={{ $json.location }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "answer",
+              "displayName": "answer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "citations",
+              "displayName": "citations",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        800,
+        656
+      ],
+      "id": "cc3ebe1b-f515-4031-b49b-1a2d683dcfe3",
+      "name": "Call 'Weather check'"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Upsert row(s)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "call safety alerts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call 'environmental condition check'",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call 'Create_work_order'",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "call confidence check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Call 'Weather check'",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 'environmental condition check'": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "call safety alerts": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "call confidence check": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 'Create_work_order'": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 4
+          }
+        ]
+      ]
+    },
+    "Call 'Weather check'": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "AI Agent1": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "acc932e7-4c1f-4e63-8779-987e684aaf0d",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1f68ac979afc4941bede1ee51b4b82d8eec6c0bf521cf0b01ab293a2a3adf54c"
+  },
+  "id": "iHyApAE0r7rNfC80",
+  "tags": []
+}

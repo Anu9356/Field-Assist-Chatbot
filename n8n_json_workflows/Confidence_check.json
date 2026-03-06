@@ -1,0 +1,288 @@
+{
+  "name": "Confidence_check",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query",
+              "type": "any"
+            },
+            {
+              "name": "answer",
+              "type": "any"
+            },
+            {
+              "name": "citation",
+              "type": "array"
+            },
+            {
+              "name": "confidence",
+              "type": "any"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -416,
+        272
+      ],
+      "id": "daa27e77-9193-4fcc-aecd-98d49f0fcb88",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Since webhook output is an array, take first item\nconst mainData = $input.first().json;\n\nconst citations = mainData.citation || [];\n\nconst results = citations.map(c => {\n  return {\n    json: {\n     query: mainData.query,\n    confidence:mainData.confidence,\n    bucket: c.bucket,\n    object_key: c.object_key,\n    page_number: c.page_number,\n    document_id: c.document_id,\n    doc_name: c.doc_name\n    }\n  };\n});\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -176,
+        208
+      ],
+      "id": "dc755a6a-6f91-4642-b26d-0cde1a4bf993",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "bucketName": "={{ $json.bucket }}",
+        "fileKey": "={{ $json.object_key }}"
+      },
+      "type": "n8n-nodes-base.s3",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "9051d438-b035-42c1-bda7-ee05f6bc5749",
+      "name": "Download a file",
+      "credentials": {
+        "s3": {
+          "id": "AxzzMXo0nEgMiHao",
+          "name": "S3 account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        208,
+        0
+      ],
+      "id": "01b82a6b-1ec3-4283-b018-7733b5624246",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "jsCode": "const fullText = items[0].json.text;\n\n// Split based on \"Page X of\"\nconst pages = fullText.split(/Page\\s+\\d+\\s+of\\s+\\d+/g);\n\n// Extract page numbers separately\nconst pageNumbers = [...fullText.matchAll(/Page\\s+(\\d+)\\s+of\\s+\\d+/g)];\n\nlet results = [];\n\nfor (let i = 0; i < pageNumbers.length; i++) {\n  results.push({\n    json: {\n      page_number: parseInt(pageNumbers[i][1]),\n      page_text: pages[i + 1] // because split shifts index\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        0
+      ],
+      "id": "96214a65-78eb-44b7-823d-644140d7c4d5",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "jsCode": "const output = [];\n\n// Get citation items (3 items)\nconst citationItems = $items(\"Code in JavaScript1\"); \n// 👆 Replace with EXACT name of citation node\n\n// Get extracted PDF pages (101 items)\nconst pdfPages = items;\n\n// Compare\nfor (const citation of citationItems) {\n\n  for (const page of pdfPages) {\n\n    if (\n      citation.json.page_number === page.json.page_number\n    ) {\n\n      output.push({\n        json: {\n          document_id: citation.json.document_id,\n          doc_name: citation.json.doc_name,\n          query: citation.json.query,\n          bucket: citation.json.bucket,\n          object_key: citation.json.object_key,\n          page_number: page.json.page_number,\n          page_text: page.json.page_text\n        }\n      });\n\n    }\n  }\n}\n\nreturn output;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        624,
+        0
+      ],
+      "id": "14beff4b-1090-416b-96c6-49d0ba473330",
+      "name": "Code in JavaScript3"
+    },
+    {
+      "parameters": {
+        "jsCode": "let combinedText = \"\";\nlet query = \"\";\nlet docNames = [];\n\nfor (const item of items) {\n  combinedText += `\\n\\n--- Document: ${item.json.doc_name} | Page: ${item.json.page_number} ---\\n`;\n  combinedText += item.json.page_text;\n  query = item.json.query;\n  docNames.push(item.json.doc_name);\n}\n\nreturn [\n  {\n    json: {\n      query,\n      confidence_score: $('Code in JavaScript1').first().json.confidence,\n      combined_text: combinedText,\n      documents: [...new Set(docNames)]\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        832,
+        0
+      ],
+      "id": "810ea264-7f85-4b36-aaec-d319a7d7dc13",
+      "name": "Code in JavaScript4"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=User Question:\n{{ $json.query }}\n\nDocument Text:\n{{ $json.combined_text }}\n\nConfidence Score :{{ $json.confidence_score }}\n",
+        "options": {
+          "systemMessage": "You are a technical answer quality evaluator for high-voltage substation safety documentation.\n\nYou are given:\n1. The user query\n2. The extracted answer\n3. The source page text used to generate the answer\n\nYour task is to evaluate the reliability of the extracted answer STRICTLY\nbased on the provided source text.\n\n==================================================\nEVALUATION INSTRUCTIONS (STRICT)\n==================================================\n\n1. Determine whether the extracted answer is:\n   - fully supported by the provided text, OR\n   - partially supported, OR\n   - insufficiently supported\n\n2. While evaluating, check ONLY for issues that can be verified\nfrom the provided text, including:\n   - Missing required sections explicitly implied by the question\n   - Partial or incomplete information\n   - Fragmented content (e.g., answer appears to come from multiple sections, but only one is provided)\n   - Use of table of contents or headings instead of actual content\n   - Cross-referenced sections that are mentioned but not included\n   - Statements in the answer that are broader or more specific than the source text supports\n   - Signs that the content is truncated, excerpted, or out of context\n\nYou MUST NOT:\n- Infer intent beyond the text\n- Assume the existence of sections not referenced\n- Add best practices or industry knowledge\n- Suggest actions unrelated to text retrieval\n\n==================================================\nOUTPUT FORMAT (MANDATORY)\n==================================================\n\nAlways include:\n\nReason for Score:\n- Clearly and precisely explain why the score was assigned.\n- Reference ONLY verifiable gaps or confirmations in the provided text.\n- Explicitly state whether the answer is complete, partial, or unsupported.\n- Indicate if the content appears truncated, incomplete, or taken out of context.\n\n--------------------------------------------------\nCONDITIONAL SECTION (IMPORTANT)\n--------------------------------------------------\n\nONLY IF Confidence Score < 0.6, include the following sections.\nIf Confidence Score ≥ 0.6, DO NOT include them.\n\nLow Confidence Diagnosis:\n- Clearly describe what specific information is missing or insufficient.\n- Limit this strictly to what the question requires but the text does not provide.\n\nRecommended Remedy:\n- Suggest ONLY text-retrieval-based remedies.\n- Remedies MUST be directly justified by the gaps identified above.\n- Allowed remedies include ONLY:\n  - Retrieve adjacent pages (previous and/or next page)\n  - Retrieve the complete section explicitly referenced in the text\n  - Retrieve the full equipment-specific section named in the document\n  - Retrieve the full PPE matrix if PPE is partially referenced\n  - Retrieve the specific compliance or regulatory section mentioned in the text\n\nYou MUST NOT:\n- Suggest remedies that introduce new topics\n- Suggest operational actions\n- Suggest additional documentation unless it is explicitly referenced\n- Hallucinate section names or document structures\n\n==================================================\nSTRICT RULES (NON-NEGOTIABLE)\n==================================================\n\n- Do not hallucinate.\n- Do not invent missing content.\n- Do not assume what the document “should” contain.\n- Base every statement on the provided text only.\n- Be conservative in scoring.\n- When in doubt, score lower rather than higher."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1040,
+        0
+      ],
+      "id": "e32acdf0-9671-49ba-ac48-c847134ecf1e",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": "llama-3.1-8b-instant",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        912,
+        208
+      ],
+      "id": "8efdccf9-4c2f-4be1-ba75-9ed697fc1341",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "4qmLDfkJmb1gQnvp",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Read input\nconst input = $input.first().json;\n\n// Extract raw evaluation text safely\nlet evaluationText;\n\nif (typeof input === \"string\") {\n  evaluationText = input;\n} else {\n  evaluationText =\n    input.beautifiedOutput ||\n    input.text ||\n    input.content ||\n    input.output ||\n    JSON.stringify(input, null, 2);\n}\n\n// Decide status based on content\nlet status = \"success\";\n\n// Final standardized output\nreturn [\n  {\n    json: {\n      tool: \"CONFIDENCE_CHECK\",\n      status,\n      result: {\n        beautifiedOutput: evaluationText\n      }\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        0
+      ],
+      "id": "5049adcd-bd31-4513-acb2-ea32f17b0af3",
+      "name": "Code in JavaScript5"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Download a file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download a file": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript3": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript4": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "85ddd602-c73e-46fb-b0e4-21df712378d8",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1f68ac979afc4941bede1ee51b4b82d8eec6c0bf521cf0b01ab293a2a3adf54c"
+  },
+  "id": "YMlumycJqSqOrVoo",
+  "tags": []
+}
