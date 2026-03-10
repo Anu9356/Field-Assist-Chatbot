@@ -4,11 +4,17 @@ import os
 import re
 import time
 from typing import Dict, Any, List, Optional, Tuple
+from rag.memory_manager import MemoryManager
 
 from api.logger import get_logger
 
 # LLM
 from llm.grok_client import ask_grok, ask_grok_json
+
+from llm.groq_langchain_adapter import GroqLangChainAdapter
+
+memory_llm = GroqLangChainAdapter()
+memory_manager = MemoryManager(memory_llm)
 
 # Retrieval + reranker
 from retrieval.retriever import hybrid_retrieve
@@ -61,7 +67,7 @@ from config import (
 logger = get_logger("rag.chain")
 
 DEFAULT_RETRIEVAL_K = 40
-DEFAULT_CONTEXT_MAX_CHARS = 6000
+DEFAULT_CONTEXT_MAX_CHARS = 3000
 DEFAULT_NO_RESULTS_MESSAGE = "Insufficient information in the available documents."
 
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -189,7 +195,8 @@ def _remove_non_cited_sentences(answer: str) -> str:
         if re.search(r"\[\d+\]", stripped):
             kept_lines.append(line); uncited_lines.append(line)
         else:
-            uncited_lines.append(line)
+            # uncited_lines.append(line)
+             kept_lines.append(line) 
     def _collapse(lines):
         out = []; prev_blank = False
         for ln in lines:
@@ -485,23 +492,7 @@ def _empty_response(message: str) -> Dict[str, Any]:
 # Memory helper
 # ==================================================
 
-def _build_memory_prefix(session_id: str, current_query: str) -> str:
-    history = get_last_messages(session_id, limit=6)
-    if not history:
-        return current_query
 
-    block = []
-    for msg in history:
-        role = msg["role"]
-        content = msg["content"]
-        block.append(f"{'User' if role == 'user' else 'Assistant'}: {content}")
-
-    return f"Previous conversation:\n" + "\n".join(block) + f"\n\nCurrent question:\n{current_query}"
-
-
-# ==================================================
-# MAIN RAG PIPELINE
-# ==================================================
 
 def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> Dict[str, Any]:
     """
@@ -580,15 +571,13 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         result["metadata"]["retrieved"] = len(candidates)
 
         # 2) rerank
-        gap_override = 100.0 if intent in (INTENT_COUNT_TOTAL, INTENT_MAINTENANCE_STATUS, INTENT_EQUIPMENT_ID) else None
         top_chunks = rerank(
             query=q,
             chunks=candidates,
-            top_k=RERANKER_TOP_K if intent not in (INTENT_COUNT_TOTAL, INTENT_MAINTENANCE_STATUS, INTENT_EQUIPMENT_ID) else len(candidates),
+            top_k=RERANKER_TOP_K,   # ALWAYS limit
             min_score_threshold=RERANKER_MIN_SCORE,
             batch_size=RERANKER_BATCH_SIZE,
             return_scores=True,
-            gap_threshold_override=gap_override,
         )
         if not top_chunks:
             return _empty_response(DEFAULT_NO_RESULTS_MESSAGE)
@@ -669,11 +658,10 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
             top_chunks = rerank(
                 query=q,
                 chunks=list(uniq.values()),
-                top_k=RERANKER_TOP_K if intent not in (INTENT_COUNT_TOTAL, INTENT_MAINTENANCE_STATUS, INTENT_EQUIPMENT_ID) else len(uniq),
+                top_k=RERANKER_TOP_K,
                 min_score_threshold=RERANKER_MIN_SCORE,
                 batch_size=RERANKER_BATCH_SIZE,
                 return_scores=True,
-                gap_threshold_override=gap_override,
             )
 
         result["metadata"]["reranked"] = len(top_chunks)
@@ -714,7 +702,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
             answer_clean = DEFAULT_NO_RESULTS_MESSAGE
         elif _is_no_results_answer(answer_clean):
             answer_clean = DEFAULT_NO_RESULTS_MESSAGE
-        elif not _has_any_citations(answer_clean) and len(answer_clean.split()) < 8:
+        elif not answer_clean:
             answer_clean = DEFAULT_NO_RESULTS_MESSAGE
 
         heuristic_score = _calculate_confidence(answer_clean, sources)
@@ -758,13 +746,115 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         result["metadata"]["duration_seconds"] = round(time.perf_counter() - start_total, 3)
         return result
 
+def rewrite_query(history: str, query: str) -> str:
+    """
+    Rewrites a follow-up query into a standalone question
+    using previous conversation context.
+    """
+
+    if not history:
+        return query
+
+    prompt = f"""
+You are a search query rewriting assistant.
+
+Determine if the user's question depends on previous conversation context.
+
+RULES:
+
+1. If the question is COMPLETE and understandable by itself,
+   RETURN IT EXACTLY AS IS.
+
+2. Only rewrite the question if it clearly refers to previous context
+   (examples: "it", "that equipment", "its pressure", "what about it").
+
+3. The output must be a SHORT standalone search query (max 20 words).
+
+4. Never invent equipment names or details.
+
+Conversation history:
+{history}
+
+User question:
+{query}
+
+Standalone search query:
+"""
+
+    try:
+        rewritten = ask_grok(
+            prompt=prompt,
+            temperature=0.0,
+            max_tokens=40
+        )
+
+        if rewritten:
+            rewritten = rewritten.strip()
+
+            # enforce short retrieval query
+            if len(rewritten) > 200:
+                rewritten = rewritten[:200]
+
+            return rewritten
+
+
+
+    except Exception:
+        pass
+
+    return query
+
+def _memory_relevant(history: str, query: str) -> bool:
+    """
+    Determine if previous conversation is relevant to the current query.
+    """
+    if not history:
+        return False
+
+    prompt = f"""
+Determine if the user's new question depends on the previous conversation.
+
+Conversation:
+{history}
+
+New question:
+{query}
+
+Answer ONLY "YES" or "NO".
+"""
+
+    try:
+        resp = ask_grok(prompt=prompt, temperature=0.0, max_tokens=5)
+        return "YES" in (resp or "").upper()
+    except Exception:
+        return False
 
 def rag_answer_with_memory(query: str, session_id: str) -> Dict[str, Any]:
+
     insert_chat_message(session_id, "user", query)
-    enhanced = _build_memory_prefix(session_id, query)
+    memory_manager.update_memory(session_id, "user", query)
 
-    # IMPORTANT: call rag_answer with raw_query
-    result = rag_answer(enhanced, query)
+    history = memory_manager.get_memory_context(session_id)
 
-    insert_chat_message(session_id, "assistant", result.get("answer", ""))
+    use_memory = _memory_relevant(history, query)
+
+    if use_memory:
+        rewritten_query = rewrite_query(history, query)
+        retrieval_query = rewritten_query.strip()
+    else:
+        retrieval_query = query
+    
+
+    # run RAG using standalone query
+    result = rag_answer(retrieval_query, query)
+
+    # add conversational history only to answer prompt
+    if history:
+        result["answer"] = f"{result['answer']}"
+
+    answer = result.get("answer", "")
+
+    insert_chat_message(session_id, "assistant", answer)
+    memory_manager.update_memory(session_id, "assistant", answer)
+
     return result
