@@ -12,10 +12,10 @@ from api.logger import get_logger
 
 logger = get_logger("ingestion.minio_client")
 
-ENDPOINT = os.getenv("MINIO_ENDPOINT", "minio:9000")
-ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "minioadmin")
-SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "miniopass")
-SECURE = os.getenv("MINIO_SECURE", "false").lower() in ("1", "true", "yes", "on")
+ENDPOINT   = os.getenv("MINIO_ENDPOINT", "minio:9000")
+ACCESS_KEY        = os.getenv("MINIO_ACCESS_KEY", "minioadmin")
+SECRET_KEY        = os.getenv("MINIO_SECRET_KEY", "miniopass")
+SECURE            = os.getenv("MINIO_SECURE", "false").lower() in ("1", "true", "yes", "on")
 
 try:
     minio_client = Minio(
@@ -89,6 +89,9 @@ def delete_object(bucket: str, object_key: str) -> None:
 
 
 def presigned_get_url(bucket: str, object_key: str, expiry_seconds: int = 3600) -> str:
+    """Generate a presigned URL using the internal MinIO client.
+    The URL will contain the internal hostname — use /proxy/file?bucket=..&key=.. 
+    endpoint in FastAPI to serve it to the browser instead."""
     expires = timedelta(seconds=int(expiry_seconds))
     return minio_client.presigned_get_object(bucket, object_key, expires=expires)
 

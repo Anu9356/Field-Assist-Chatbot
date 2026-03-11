@@ -54,30 +54,34 @@ class RealApiClient implements ApiService {
     }
   }
 
-  async sendMessage(_sessionId: string, text: string): Promise<ChatResponse> {
-    const data = await this.request<any>('/query', {
+  async sendMessage(sessionId: string, text: string): Promise<ChatResponse> {
+    // BUG FIX: Use /chat/{sessionId} — returns visual, conflicts, metadata
+    // /query endpoint does NOT return the visual payload
+    const data = await this.request<any>(`/chat/${sessionId}`, {
       method: 'POST',
       body: JSON.stringify({ query: text })
     });
 
     const aiMessage: Message = {
       id: Date.now().toString(),
-      role: 'ai', 
+      role: 'ai',
       content: data.answer,
       timestamp: new Date().toISOString(),
       confidence_score: data.confidence_score,
-      citations: (data.citations || []).map((c: any) => ({
-        id: c.id,
-        doc_name: c.doc_name,
+      // BUG FIX: Backend sends index/document_name/presigned_url — map correctly
+      citations: (data.citations || []).map((c: any, i: number) => ({
+        id: String(c.index ?? c.id ?? i),
+        doc_name: c.document_name ?? c.doc_name ?? 'Unknown',
         page_number: c.page_number,
-        preview_text: c.preview_text || c.text,
-        file_url: c.file_url || data.highlighted_pdf_url 
+        preview_text: c.section_title ?? c.preview_text ?? c.text ?? '',
+        file_url: c.presigned_url ?? c.file_url ?? data.highlighted_pdf_url,
       })),
-      analysis: data.n8n_response?.output 
-        ? data.n8n_response.output 
-        : (typeof data.n8n_response === 'object' 
-            ? JSON.stringify(data.n8n_response, null, 2) 
+      analysis: data.n8n_response?.output
+        ? data.n8n_response.output
+        : (typeof data.n8n_response === 'object'
+            ? JSON.stringify(data.n8n_response, null, 2)
             : String(data.n8n_response || '')),
+      visual: data.visual ?? null,   // EPIC-04: diagram viewer payload
     };
 
     return { message: aiMessage };
@@ -117,13 +121,50 @@ class RealApiClient implements ApiService {
     return `${API_BASE_URL}/documents/${id}/view`;
   }
 
-  // --- PLACEHOLDERS (Session mgmt if not ready on backend) ---
-  async getSessions() { return []; } 
-  async getSessionMessages(id: string) { return []; }
-  
-  async createSession(title: string = "New Chat") { 
-    return { id: Date.now().toString(), title, created_at: new Date().toISOString() };
+  // --- SESSION MANAGEMENT (real backend endpoints) ---
+
+  async getSessions(): Promise<ChatSession[]> {
+    try {
+      const data = await this.request<any[]>('/chat/list');
+      return (data || []).map((s: any) => ({
+        id: String(s.session_id ?? s.id),
+        title: s.title ?? 'Chat',
+        created_at: s.created_at ?? new Date().toISOString(),
+      }));
+    } catch {
+      return []; // non-fatal — app works without session list
+    }
   }
+
+  async getSessionMessages(sessionId: string): Promise<Message[]> {
+    try {
+      const data = await this.request<any>(`/chat/${sessionId}/history`);
+      return (data?.messages || []).map((m: any) => ({
+        id: m.id ?? Date.now().toString(),
+        role: m.role === 'user' ? 'user' : 'ai',
+        content: m.content ?? '',
+        timestamp: m.timestamp ?? new Date().toISOString(),
+        citations: m.citations ?? [],
+        visual: m.visual ?? null,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  async createSession(title: string = 'New Chat'): Promise<ChatSession> {
+    // Calls POST /chat/new on the backend — returns a real DB session_id
+    const data = await this.request<any>('/chat/new', {
+      method: 'POST',
+      body: JSON.stringify({ title }),
+    });
+    return {
+      id: String(data.session_id ?? data.id),
+      title: data.title ?? title,
+      created_at: data.created_at ?? new Date().toISOString(),
+    };
+  }
+
   async submitFeedback() {}
   async updateDocument(id: string, updates: Partial<Document>) { return {} as Document; }
 }

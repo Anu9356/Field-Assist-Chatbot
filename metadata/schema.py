@@ -1,5 +1,6 @@
 from api.logger import get_logger
 from .db import _conn
+from metadata.diagram_store import init_diagram_index
 
 logger = get_logger("metadata.schema")
 

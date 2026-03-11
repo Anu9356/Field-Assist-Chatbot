@@ -48,3 +48,11 @@ from .chat import (
     get_full_chat_history,
     list_active_sessions
 )
+
+# Re-export from diagram_store (EPIC-04)
+from .diagram_store import (
+    init_diagram_index,
+    upsert_diagram_page,
+    search_diagram_pages,
+    get_all_diagram_pages_for_document,
+)

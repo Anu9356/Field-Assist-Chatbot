@@ -1,12 +1,22 @@
 # rag/query_intent.py
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import List, Optional
 
 
 @dataclass(frozen=True)
 class IntentResult:
     intent: str
     reason: str
+
+
+@dataclass
+class VisualEntityResult:
+    """ST-4.1.2 – extracted entities for visual/diagram queries."""
+    equipment_ids: List[str] = field(default_factory=list)
+    diagram_types: List[str] = field(default_factory=list)
+    needs_clarification: bool = False
+    clarification_question: Optional[str] = None
 
 
 # High-level intents used to tune retrieval + answer building
@@ -20,41 +30,132 @@ INTENT_ENV_HAZARDS = "ENV_HAZARDS"
 INTENT_PURPOSE_COMMISSION = "PURPOSE_COMMISSION"
 INTENT_CLASSIFICATION_APPROVAL = "CLASSIFICATION_APPROVAL"
 # Tabular / register / maintenance-log queries (xlsx sources)
-# These get gap_override=100 and max_per_document=30 so all xlsx sheet chunks
-# are retrieved — not just Equipment Inventory rows.
 INTENT_MAINTENANCE_STATUS = "MAINTENANCE_STATUS"
+# ST-4.1.1 – Visual content / diagram / schematic queries
+INTENT_VISUAL = "VISUAL"
+
+# ──────────────────────────────────────────────────────────────
+# ST-4.1.1  Visual-intent keyword patterns
+# ──────────────────────────────────────────────────────────────
+_VISUAL_INTENT_RE = re.compile(
+    r"\b("
+    r"diagram|schematic|schematics|wiring diagram|wiring|"
+    r"hydraulic diagram|hydraulic|installation diagram|installation drawing|"
+    r"mounting|mounting bracket|parts breakdown|parts diagram|"
+    r"exploded view|exploded|assembly drawing|assembly diagram|"
+    r"piping diagram|piping|p&id|electrical diagram|electrical drawing|"
+    r"circuit diagram|circuit|layout diagram|layout drawing|"
+    r"flow diagram|flow chart|block diagram|"
+    r"show me|display|view|visual|picture|image|figure|drawing|illustration|"
+    r"page with|pages with|section with diagrams|section with schematics"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# ──────────────────────────────────────────────────────────────
+# ST-4.1.2  Equipment ID / model extraction patterns
+# ──────────────────────────────────────────────────────────────
+_EQUIPMENT_ID_RE = re.compile(
+    r"\b("
+    r"[A-Z]{1,4}-\d{1,6}[A-Z]?"              # TSC-89, PS-4, EQ-001, HP-12
+    r"|AC-\d{3,6}X"                            # AC-5000X
+    r"|[A-Z]{2,5}\d{2,6}"                      # HP12, PS456
+    r"|S-\d{1,4}"                              # S-456
+    r")\b",
+    re.IGNORECASE,
+)
+
+# ──────────────────────────────────────────────────────────────
+# ST-4.1.2  Diagram-type keyword mapping
+# ──────────────────────────────────────────────────────────────
+_DIAGRAM_TYPE_KEYWORDS: List[tuple] = [
+    ("wiring",       re.compile(r"\b(wiring|electrical|circuit)\b", re.IGNORECASE)),
+    ("hydraulic",    re.compile(r"\b(hydraulic|fluid|oil circuit)\b", re.IGNORECASE)),
+    ("installation", re.compile(r"\b(installation|install|mounting bracket|mount)\b", re.IGNORECASE)),
+    ("piping",       re.compile(r"\b(piping|p&id|pipe)\b", re.IGNORECASE)),
+    ("parts",        re.compile(r"\b(parts|parts breakdown|exploded|assembly|spare parts)\b", re.IGNORECASE)),
+    ("layout",       re.compile(r"\b(layout|floor plan|site plan|arrangement)\b", re.IGNORECASE)),
+    ("flow",         re.compile(r"\b(flow diagram|flow chart|block diagram|process flow)\b", re.IGNORECASE)),
+    ("general",      re.compile(r"\b(diagram|schematic|drawing|figure|illustration|visual)\b", re.IGNORECASE)),
+]
+
+
+def extract_visual_entities(query: str) -> VisualEntityResult:
+    """
+    ST-4.1.2 – Extract equipment IDs and diagram type from a visual query.
+    Returns a VisualEntityResult with extracted entities and a clarification
+    question when the query is ambiguous.
+    """
+    q = (query or "").strip()
+
+    equipment_ids = list(dict.fromkeys(
+        m.upper() for m in _EQUIPMENT_ID_RE.findall(q)
+    ))
+
+    diagram_types: List[str] = []
+    for dtype, pattern in _DIAGRAM_TYPE_KEYWORDS:
+        if pattern.search(q):
+            diagram_types.append(dtype)
+
+    # Deduplicate while preserving order; "general" only if nothing else
+    unique_types: List[str] = list(dict.fromkeys(diagram_types))
+    if len(unique_types) > 1 and "general" in unique_types:
+        unique_types.remove("general")
+    if not unique_types:
+        unique_types = ["general"]
+
+    # Clarification needed if no equipment ID found in a visual query
+    needs_clarification = False
+    clarification_question: Optional[str] = None
+    if not equipment_ids:
+        needs_clarification = True
+        dtype_hint = unique_types[0] if unique_types else "diagram"
+        clarification_question = (
+            f"Could you specify the equipment ID or model number for the {dtype_hint} "
+            f"you're looking for? (e.g. TSC-89, PS-4, AC-5000X)"
+        )
+
+    return VisualEntityResult(
+        equipment_ids=equipment_ids,
+        diagram_types=unique_types,
+        needs_clarification=needs_clarification,
+        clarification_question=clarification_question,
+    )
 
 
 def detect_intent(query: str) -> IntentResult:
     """
     Priority order:
-      1. Count / totals
-      2. Equipment ID lookup
-      3. Maintenance status / register / work-order / inspection  ← NEW (xlsx tabular)
-      4. PPE
-      5. Standards / regulations
-      6. Safety policy / procedures / training
-      7. Environmental / chemical hazards
-      8. Purpose / commissioning
-      9. Classification / approval
-      10. Default: FACT
+      1. Visual / diagram / schematic           ← NEW (EPIC-04 ST-4.1.1)
+      2. Count / totals
+      3. Equipment ID lookup
+      4. Maintenance status / register / work-order / inspection
+      5. PPE
+      6. Standards / regulations
+      7. Safety policy / procedures / training
+      8. Environmental / chemical hazards
+      9. Purpose / commissioning
+      10. Classification / approval
+      11. Default: FACT
     """
     q = (query or "").strip().lower()
     if not q:
         return IntentResult(INTENT_FACT, "empty query")
 
-    # 1. Count / totals
-    if any(k in q for k in ("how many","total","number of","count","installed in total","in total")):
+    # 1. Visual / diagram (NEW – ST-4.1.1)
+    if _VISUAL_INTENT_RE.search(query):  # use original case for regex
+        return IntentResult(INTENT_VISUAL, "visual/diagram/schematic keywords")
+
+    # 2. Count / totals
+    if any(k in q for k in ("how many", "total", "number of", "count", "installed in total", "in total")):
         if not re.search(r"\b(equipment\s*id|tag\s*id|asset\s*id|id\s*for)\b", q):
             return IntentResult(INTENT_COUNT_TOTAL, "count/total phrasing")
 
-    # 2. Equipment ID lookup
+    # 3. Equipment ID lookup
     if re.search(r"\b(equipment\s*id|tag\s*id|asset\s*id|id\s*for)\b", q):
         return IntentResult(INTENT_EQUIPMENT_ID, "equipment id lookup")
 
-    # 3. Maintenance status / register / work-order / inspection
-    # Must come BEFORE SAFETY_POLICY — "inspection", "maintenance", "service" would
-    # otherwise match SAFETY_POLICY and lose the gap_override=100 needed for xlsx.
+    # 4. Maintenance status / register / work-order / inspection
     if re.search(
         r"\b(overdue|work order|wo-\d+|maintenance log|technician|who performed|"
         r"inspection|checklist|check item|passed|failed|warn|warning|"
@@ -66,20 +167,20 @@ def detect_intent(query: str) -> IntentResult:
         return IntentResult(INTENT_MAINTENANCE_STATUS,
                             "maintenance status/schedule/overdue/inspection/register keywords")
 
-    # 4. PPE
+    # 5. PPE
     if re.search(
         r"\b(ppe|personal protective equipment|protective equipment|"
         r"safety gear|protective gear|hard hat|helmet|gloves|goggles|"
         r"face shield|arc flash suit|safety boots|hi.?vis|high.?vis)\b", q):
         return IntentResult(INTENT_PPE, "ppe question")
 
-    # 5. Standards / regulations
+    # 6. Standards / regulations
     if re.search(
         r"\b(osha|ieee|iec|nesc|nfpa|cfr|ansi|isa|regulation|regulations|"
         r"standard|standards|code|codes|compliance|certified|certification)\b", q):
         return IntentResult(INTENT_STANDARDS, "standards/regulations keywords")
 
-    # 6. Safety policy / procedures / training
+    # 7. Safety policy / procedures / training
     if re.search(
         r"\b(safety|safe|precaution|precautions|procedure|procedures|"
         r"training|qualified|qualification|certification|"
@@ -89,24 +190,24 @@ def detect_intent(query: str) -> IntentResult:
         r"maintenance|servicing|service|shutdown|de.?energi|energi)\b", q):
         return IntentResult(INTENT_SAFETY_POLICY, "safety/procedure keywords")
 
-    # 7. Environmental / chemical hazards
+    # 8. Environmental / chemical hazards
     if re.search(
         r"\b(arc flash|arc blast|electrocution|energized|live.?line|"
         r"hot work|hazard|hazardous|toxic|chemical|gas leak|leak|"
         r"refrigerant|coolant|asphyxia|asphyxiation|exposure|inhalation|ventilat)\b", q):
         return IntentResult(INTENT_ENV_HAZARDS, "hazards/environmental keywords")
 
-    # 8. Purpose / commissioning
+    # 9. Purpose / commissioning
     if re.search(
         r"\b(purpose|commissioned|commissioning|serves|step.?down|"
         r"function|used for|what does|what is the role)\b", q):
         return IntentResult(INTENT_PURPOSE_COMMISSION, "purpose/commission keywords")
 
-    # 9. Classification / approval
+    # 10. Classification / approval
     if re.search(
         r"\b(classification|internal use|approved by|prepared by|revision date|"
         r"document class|document type|version)\b", q):
         return IntentResult(INTENT_CLASSIFICATION_APPROVAL, "classification/approval keywords")
 
-    # 10. Default
+    # 11. Default
     return IntentResult(INTENT_FACT, "default factual")

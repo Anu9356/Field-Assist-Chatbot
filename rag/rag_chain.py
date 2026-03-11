@@ -14,6 +14,9 @@ from llm.grok_client import ask_grok, ask_grok_json
 from retrieval.retriever import hybrid_retrieve
 from retrieval.reranker import rerank
 
+# ST-4.1.4 – Visual / diagram retrieval (EPIC-04)
+from retrieval.visual_retriever import retrieve_visual_content
+
 # Conflict system
 from rag.conflict_detector import ConflictDetector, DocumentChunk
 from rag.conflict_presenter import ConflictPresenter
@@ -36,6 +39,7 @@ from rag.query_intent import (
     INTENT_PURPOSE_COMMISSION,
     INTENT_CLASSIFICATION_APPROVAL,
     INTENT_MAINTENANCE_STATUS,
+    INTENT_VISUAL,           # ST-4.1.1
 )
 
 # Metadata / storage
@@ -60,7 +64,7 @@ from config import (
 
 logger = get_logger("rag.chain")
 
-DEFAULT_RETRIEVAL_K = 40
+DEFAULT_RETRIEVAL_K = 20          # reduced from 40 — cuts reranker load in half
 DEFAULT_CONTEXT_MAX_CHARS = 6000
 DEFAULT_NO_RESULTS_MESSAGE = "Insufficient information in the available documents."
 
@@ -98,6 +102,9 @@ def _is_conversational_query(query: str) -> bool:
         "current", "specification", "manual", "procedure", "ppe",
         "hazard", "loto", "sf6", "maintenance", "service",
         "what is", "how to", "where is", "when is",
+        # ST-4.1.1  Visual keywords should never be treated as conversational
+        "diagram", "schematic", "wiring", "hydraulic", "installation",
+        "mounting", "parts breakdown", "exploded view", "piping", "drawing",
     ]
     for kw in technical_keywords:
         if kw in q:
@@ -142,18 +149,15 @@ def _has_any_citations(answer: str) -> bool:
 
 
 def _strip_citation_markers(text: str) -> str:
-    """Remove all [N] markers — for detection only."""
     t = re.sub(r"\s*\[\d+\]", "", text or "")
     t = re.sub(r"\s*\[N\]", "", t)
     return t.strip()
 
 
 def _is_no_results_answer(answer: str) -> bool:
-    """Return True if answer is the no-results message even with [N] appended."""
     clean = _strip_citation_markers(answer or "").strip().rstrip(".")
     target = DEFAULT_NO_RESULTS_MESSAGE.rstrip(".")
     return clean.startswith(target[:30])
-
 
 
 def _remove_contradictory_insufficiency(answer: str) -> str:
@@ -261,20 +265,16 @@ def _build_context_with_refs(chunks: List[dict], max_chars: int):
 
 
 # ==================================================
-# Deterministic spec extraction (CRITICAL FIX)
+# Deterministic spec extraction
 # ==================================================
 
 _FAD_PATTERNS = [
-    re.compile(r"free\s*air\s*delivery.*?:\s*([0-9][0-9,.\s]*\s*(?:l\s*/\s*min|l/min|lpm).{0,40})", re.IGNORECASE),
-    re.compile(r"\bfad\b.*?:\s*([0-9][0-9,.\s]*\s*(?:l\s*/\s*min|l/min|lpm).{0,40})", re.IGNORECASE),
-    re.compile(r"([0-9][0-9,.\s]*\s*(?:l\s*/\s*min|l/min|lpm)\s*(?:at\s*)?[0-9.]+\s*bar)", re.IGNORECASE),
+    re.compile(r"free\s*air\s*delivery.*?:\s*([0-9][0-9,.\\s]*\s*(?:l\s*/\s*min|l/min|lpm).{0,40})", re.IGNORECASE),
+    re.compile(r"\bfad\b.*?:\s*([0-9][0-9,.\\s]*\s*(?:l\s*/\s*min|l/min|lpm).{0,40})", re.IGNORECASE),
+    re.compile(r"([0-9][0-9,.\\s]*\s*(?:l\s*/\s*min|l/min|lpm)\s*(?:at\s*)?[0-9.]+\s*bar)", re.IGNORECASE),
 ]
 
 def _extract_supported_fact_answer(query: str, top_chunks: List[Dict[str, Any]]) -> Optional[Tuple[str, List[str]]]:
-    """
-    If we can deterministically extract a spec/value from chunk text, do it.
-    Returns (answer_with_citation_refs, evidence_refs).
-    """
     q = (query or "").lower()
 
     if "free air delivery" in q or re.search(r"\bfad\b", q):
@@ -288,7 +288,6 @@ def _extract_supported_fact_answer(query: str, top_chunks: List[Dict[str, Any]])
                 m = pat.search(txt)
                 if m:
                     val = " ".join(m.group(1).split()).strip(" .;,-")
-                    # normalize common formatting
                     val = val.replace("l/min", "L/min").replace("Lpm", "LPM").replace("lpm", "LPM")
                     ans = f"The free air delivery (FAD) of the AC-5000X compressor is {val} [{i}]."
                     return ans, [f"[{i}]"]
@@ -297,7 +296,7 @@ def _extract_supported_fact_answer(query: str, top_chunks: List[Dict[str, Any]])
 
 
 # ==================================================
-# Conflict Detection (kept from your version)
+# Conflict Detection
 # ==================================================
 
 def _chunks_to_domain(chunks: List[dict]) -> List[DocumentChunk]:
@@ -403,7 +402,7 @@ def _calculate_confidence(answer: str, sources: List[Dict[str, Any]]) -> float:
 
 
 # ==================================================
-# LLM answer paths (kept)
+# LLM answer paths
 # ==================================================
 
 def _llm(prompt: str, temperature: float = 0.2, max_tokens: int = 450) -> str:
@@ -469,6 +468,7 @@ def _empty_response(message: str) -> Dict[str, Any]:
         "sources": [],
         "citations": [],
         "conflicts": [],
+        "visual": None,
         "metadata": {
             "status": "no_results",
             "intent": "FACT",
@@ -500,6 +500,89 @@ def _build_memory_prefix(session_id: str, current_query: str) -> str:
 
 
 # ==================================================
+# ST-4.1.1  Visual response builder
+# ==================================================
+
+def _visual_rag_response(
+    query: str,
+    start_total: float,
+) -> Dict[str, Any]:
+    """
+    Route an INTENT_VISUAL query through the visual retrieval pipeline
+    (ST-4.1.4) and return a response shaped like the standard RAG response
+    so the frontend doesn't need to differentiate.
+
+    The extra `visual` key carries ST-4.1.5 viewer data (presigned URLs,
+    zoom/pan metadata) for the diagram viewer component.
+    """
+    visual_result = retrieve_visual_content(query)
+
+    answer_text = visual_result.get("answer_text") or DEFAULT_NO_RESULTS_MESSAGE
+
+    # Build frontend-compatible citations from diagram results
+    citations = []
+    for i, r in enumerate(visual_result.get("results") or [], start=1):
+        citations.append({
+            "index":          i,
+            "document_name":  r.get("doc_name"),
+            "page_number":    r.get("page_number"),
+            "section_title":  r.get("section_title"),
+            "object_key":     r.get("object_key"),
+            "bucket":         r.get("bucket"),
+            "presigned_url":  r.get("presigned_url"),
+            "diagram_types":  r.get("diagram_types") or [],
+            "equipment_tags": r.get("equipment_tags") or [],
+            "citation":       r.get("citation"),
+        })
+
+    has_results = bool(visual_result.get("results"))
+    confidence  = 0.85 if has_results else 0.10
+    label       = "HIGH" if has_results else "LOW"
+
+    # ST-4.1.5  Viewer payload – diagram viewer component reads `visual.results`
+    viewer_payload = {
+        "results": [
+            {
+                "doc_name":      r.get("doc_name"),
+                "page_number":   r.get("page_number"),
+                "presigned_url": r.get("presigned_url"),
+                "citation":      r.get("citation"),
+                "diagram_types": r.get("diagram_types") or [],
+                "equipment_tags": r.get("equipment_tags") or [],
+                "section_title": r.get("section_title"),
+                "download_url":  r.get("presigned_url"),
+                "open_new_tab":  r.get("presigned_url"),
+            }
+            for r in (visual_result.get("results") or [])
+        ],
+        "suggestions": visual_result.get("suggestions") or [],
+        "needs_clarification": visual_result.get("needs_clarification", False),
+        "clarification_question": visual_result.get("clarification_question"),
+    }
+
+    return {
+        "answer":           answer_text,
+        "confidence_score": confidence,
+        "confidence_label": label,
+        "confidence_reason": "Visual/diagram retrieval result." if has_results else "No matching diagram pages found.",
+        "evidence_refs":    [],
+        "sources":          citations,
+        "citations":        citations,
+        "conflicts":        [],
+        "visual":           viewer_payload,
+        "metadata": {
+            "status":           "success" if has_results else "no_results",
+            "intent":           INTENT_VISUAL,
+            "retrieved":        len(visual_result.get("results") or []),
+            "expanded":         0,
+            "reranked":         len(visual_result.get("results") or []),
+            "cited":            len(citations),
+            "duration_seconds": round(time.perf_counter() - start_total, 3),
+        },
+    }
+
+
+# ==================================================
 # MAIN RAG PIPELINE
 # ==================================================
 
@@ -509,9 +592,6 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
       - rag_answer(query)
       - rag_answer(query, raw_query)
       - rag_answer(query, raw_query, ...)  (ignored extra args)
-
-    This FIXES your current crash:
-      TypeError: rag_answer() takes 1 positional argument but 2 were given
     """
     start_total = time.perf_counter()
 
@@ -533,6 +613,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
             "sources": [],
             "citations": [],
             "conflicts": [],
+            "visual": None,
             "metadata": {
                 "status": "success",
                 "intent": "CONVERSATIONAL",
@@ -553,6 +634,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         "sources": [],
         "citations": [],
         "conflicts": [],
+        "visual": None,
         "metadata": {
             "status": "error",
             "intent": "",
@@ -570,6 +652,11 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         intent = intent_result.intent
         result["metadata"]["intent"] = intent
         logger.info("Query intent detected", extra={"query": q, "intent": intent, "reason": intent_result.reason})
+
+        # ── ST-4.1.1  Visual / diagram route ──────────────────────────────
+        if intent == INTENT_VISUAL:
+            return _visual_rag_response(q, start_total)
+        # ──────────────────────────────────────────────────────────────────
 
         # 1) retrieval
         is_tabular = intent in (INTENT_MAINTENANCE_STATUS, INTENT_COUNT_TOTAL, INTENT_EQUIPMENT_ID)
@@ -593,12 +680,11 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         if not top_chunks:
             return _empty_response(DEFAULT_NO_RESULTS_MESSAGE)
 
-        # 3) deterministic extraction (BIG FIX for spec Qs like FAD)
+        # 3) deterministic extraction
         extracted = _extract_supported_fact_answer(q, top_chunks)
         if extracted:
             extracted_answer, evidence_refs = extracted
 
-            # citations for frontend
             content_hashes = [
                 ch.get("payload", {}).get("content_hash") or ch.get("content_hash")
                 for ch in top_chunks
@@ -621,6 +707,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
                 "sources": sources,
                 "citations": sources,
                 "conflicts": [],
+                "visual": None,
                 "metadata": {
                     "status": "success",
                     "intent": intent,
@@ -632,7 +719,15 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
                 },
             }
 
-        # 4) graph expansion (optional)
+        # 4) graph expansion — skipped for simple intents to avoid second rerank cost.
+        # Only expands for MAINTENANCE_STATUS, COUNT_TOTAL, EQUIPMENT_ID which
+        # genuinely benefit from cross-document context.
+        _SKIP_EXPANSION_INTENTS = {
+            INTENT_FACT, INTENT_PPE, INTENT_SAFETY_POLICY,
+            INTENT_STANDARDS, INTENT_ENV_HAZARDS,
+            INTENT_PURPOSE_COMMISSION, INTENT_CLASSIFICATION_APPROVAL,
+        }
+
         primary_doc_ids: set = {
             ch.get("payload", {}).get("document_id")
             for ch in top_chunks
@@ -640,7 +735,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         }
 
         related_chunks: List[Dict[str, Any]] = []
-        if primary_doc_ids:
+        if primary_doc_ids and intent not in _SKIP_EXPANSION_INTENTS:
             related_doc_ids = fetch_related_document_ids(list(primary_doc_ids))
             if related_doc_ids:
                 query_vector = embed_query(q)
@@ -737,6 +832,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
             "sources": sources,
             "citations": sources,
             "conflicts": conflicts,
+            "visual": None,
             "metadata": {
                 "status": "success",
                 "intent": intent,
@@ -763,7 +859,6 @@ def rag_answer_with_memory(query: str, session_id: str) -> Dict[str, Any]:
     insert_chat_message(session_id, "user", query)
     enhanced = _build_memory_prefix(session_id, query)
 
-    # IMPORTANT: call rag_answer with raw_query
     result = rag_answer(enhanced, query)
 
     insert_chat_message(session_id, "assistant", result.get("answer", ""))
