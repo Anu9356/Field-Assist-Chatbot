@@ -83,6 +83,22 @@ def _is_diagram_page(page: Dict[str, Any], text: str, document_name: str = "") -
     has_images = bool(page.get("has_images")) or int(page.get("image_count", 0)) >= _DIAGRAM_MIN_IMAGE_COUNT
     dtypes = detect_diagram_types_from_text(text)
 
+    # Skip TOC / cover / index pages — they list figure names but aren't diagrams themselves.
+    # Detected by: page number is 1 AND contains "figure" + "contents" or numbered figure list.
+    page_no = int(page.get("page_number") or page.get("page") or 0)
+    text_lower = (text or "").lower()
+    _TOC_PATTERNS = re.compile(
+        r"(table of contents|list of figures|contents:|figure\s+\d+\s*[—\-].*figure\s+\d+)",
+        re.IGNORECASE | re.DOTALL,
+    )
+    _FIGURE_LIST = re.compile(r"figure\s+\d+\s*[—\-]", re.IGNORECASE)
+    is_toc_page = (
+        page_no <= 1 and
+        len(_FIGURE_LIST.findall(text)) >= 3  # 3+ "Figure N —" entries = it's a TOC
+    )
+    if is_toc_page:
+        return False
+
     # Equipment manual: image + any keyword, OR explicit diagram keyword even without image
     if has_images and len(dtypes) >= _DIAGRAM_MIN_TEXT_TYPES:
         return True
