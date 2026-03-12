@@ -16,6 +16,12 @@ from api.logger import get_logger
 from config import MINIO_BUCKET
 
 from integration.n8n_client import send_to_n8n
+
+from rag.memory_manager import MemoryManager
+from llm.groq_langchain_adapter import GroqLangChainAdapter
+
+_memory_manager = MemoryManager(GroqLangChainAdapter())
+
 from fastapi import BackgroundTasks
 from ingestion.minio_client import (
     ensure_bucket,
@@ -42,6 +48,11 @@ from metadata.postgres_client import (
     list_active_sessions,
     get_full_chat_history,
     init_diagram_index,               # EPIC-04: diagram index table
+)
+
+from metadata.chat import (
+    delete_chat_session,
+    
 )
 
 from vectorstore.qdrant_client import (
@@ -77,12 +88,20 @@ class QueryRequest(BaseModel):
 class ChatRequest(BaseModel):
     query: str
 
+class NewSessionRequest(BaseModel):
+    user_id: Optional[str] = None
+    title: Optional[str] = "New Chat"
+
 @app.post("/chat/new")
-def create_new_chat(title: Optional[str] = None):
-    session_id = create_chat_session(title or "New Chat")
+def create_new_chat(
+    user_id: Optional[str] = Query(None, description="User ID"),
+    title: Optional[str] = Query("New Chat", description="Session title"),
+):
+    session_id = create_chat_session(user_id=user_id, title=title)
     return {
         "session_id": session_id,
-        "title": title or "New Chat"
+        "title":      title,
+        "user_id":    user_id,
     }
 
 @app.post("/chat/{session_id}")
@@ -111,8 +130,9 @@ def chat_with_memory(
 
 
 @app.get("/chat/list")
-def list_chats():
-    sessions = list_active_sessions()
+def list_chats(user_id: Optional[str] = Query(None, description="Filter sessions by user_id")):
+    """List all sessions, optionally filtered by user_id."""
+    sessions = list_active_sessions(user_id=user_id)
     return sessions
 
 @app.get("/chat/{session_id}/history")
@@ -122,6 +142,35 @@ def get_chat_history(session_id: str):
         "session_id": session_id,
         "messages": history
     }
+
+@app.delete("/chat/{session_id}")
+def delete_session(session_id: str):
+    """
+    Delete a session and all its messages.
+    Also evicts from RAM cache.
+    """
+    _memory_manager.evict(session_id)
+    deleted = delete_chat_session(session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {
+        "deleted":    True,
+        "session_id": session_id,
+    }
+
+
+@app.get("/chat/{session_id}/context")
+def get_session_ctx(session_id: str):
+    """
+    Restore context for a returning user.
+    Returns summary + raw context + recent messages.
+    Warms RAM cache from DB automatically.
+    """
+    ctx = _memory_manager.get_session_context_for_user(session_id)
+    if not ctx.get("found"):
+        raise HTTPException(status_code=404, detail="Session not found")
+    return ctx
+
 
 
 def ensure_nltk_nonfatal() -> bool:

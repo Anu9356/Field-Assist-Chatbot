@@ -98,19 +98,34 @@ def init_extended_schema():
     """
     ddl_chat_sessions = """
     CREATE TABLE IF NOT EXISTS chat_sessions (
-        id UUID PRIMARY KEY, title TEXT, summary TEXT, created_at TIMESTAMPTZ DEFAULT NOW(),
-        updated_at TIMESTAMPTZ DEFAULT NOW(), expires_at TIMESTAMPTZ
-    );
+    id UUID PRIMARY KEY,
+    user_id TEXT,
+    title TEXT,
+    summary TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    expires_at TIMESTAMPTZ
+);
     """
+    ddl_chat_sessions_context = """
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
+"""
     ddl_chat_messages = """
     CREATE TABLE IF NOT EXISTS chat_messages (
-        id UUID PRIMARY KEY, session_id UUID REFERENCES chat_sessions(id) ON DELETE CASCADE,
-        role TEXT CHECK (role IN ('user','assistant')), content TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
-    );
+    id UUID PRIMARY KEY,
+    session_id UUID REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    role TEXT CHECK (role IN ('user','assistant')),
+    content TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
     """
     ddl_chat_indexes = """
     CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id);
+    CREATE INDEX IF NOT EXISTS idx_chat_sessions_user
+    ON chat_sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_chat_messages_session_time
+    ON chat_messages(session_id, created_at);
     """
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -123,4 +138,5 @@ def init_extended_schema():
             cur.execute(ddl_chat_sessions)
             cur.execute(ddl_chat_messages)
             cur.execute(ddl_chat_indexes)
+            cur.execute(ddl_chat_sessions_context)
     logger.info("extended document schema ensured")
