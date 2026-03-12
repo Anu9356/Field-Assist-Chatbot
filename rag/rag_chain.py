@@ -48,8 +48,10 @@ from rag.query_intent import (
 from metadata.postgres_client import (
     fetch_metadata_by_hashes,
     fetch_related_document_ids,
-    insert_chat_message,
-    get_last_messages,
+)
+
+from metadata.chat import (
+    insert_chat_message
 )
 
 from rag.citation_formatter import format_citations_frontend
@@ -421,20 +423,14 @@ def _strict_answer(query: str, context: str) -> str:
     prompt = f"""
 You are a precise technical assistant. Answer using ONLY the numbered context passages below.
 
-STRICT RULES:
-1. Every sentence MUST end with a citation like [1] or [2] or [1][2].
-2. Plain prose only — no bullet points, no headers.
-3. If the context has absolutely no relevant information, reply EXACTLY:
-   {DEFAULT_NO_RESULTS_MESSAGE}
-4. If the answer is "none" or "not at that location", say so with a citation.
-
-EXAMPLE positive answer:
-Question: What is the status of EQ-006?
-Answer: EQ-006 (Conveyor Belt Motor) at Site B has a status of Overdue [1]. It was last inspected on 2024-07-20 [2].
-
-EXAMPLE negative answer:
-Question: Which equipment at Site A is overdue?
-Answer: No equipment at Site A is currently overdue [1]. EQ-006 at Site B is the only Overdue item [2].
+RULES:
+1. Cite every factual claim with [1], [2] etc.
+2. Give a COMPLETE and DETAILED answer — do not truncate or summarize.
+3. If multiple sources support the answer, cite all of them.
+4. Plain prose only — no bullet points or headers.
+5. NEVER mix "Insufficient information" with actual cited content.
+   - If you found relevant info → answer fully with all citations, then stop.
+   - If you found NOTHING relevant → reply EXACTLY: {DEFAULT_NO_RESULTS_MESSAGE}
 
 Context:
 {context}
@@ -444,7 +440,9 @@ Question:
 
 Answer:
 """.strip()
-    return _llm(prompt, temperature=0.1, max_tokens=400)
+    # FIX: was max_tokens=400 — increased to 800 to prevent truncation
+    return _llm(prompt, temperature=0.1, max_tokens=800)
+
 
 def _count_total_answer(query: str, context: str) -> str:
     prompt = f"""
@@ -572,7 +570,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
 
         # 2) rerank
         top_chunks = rerank(
-            query=q,
+            query=rq,
             chunks=candidates,
             top_k=RERANKER_TOP_K,   # ALWAYS limit
             min_score_threshold=RERANKER_MIN_SCORE,
@@ -690,7 +688,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         if intent == INTENT_COUNT_TOTAL:
             answer_raw = _count_total_answer(q, context)
         else:
-            answer_raw = _strict_answer(q, context)
+            answer_raw = _strict_answer(rq, context)
 
         answer_clean = _strip_urls(answer_raw or "").strip()
         answer_clean = re.sub(r'\s*\n\s*', ' ', answer_clean).strip()
@@ -831,29 +829,40 @@ Answer ONLY "YES" or "NO".
 
 def rag_answer_with_memory(query: str, session_id: str) -> Dict[str, Any]:
 
-    insert_chat_message(session_id, "user", query)
-    memory_manager.update_memory(session_id, "user", query)
+    # 1. Build/restore memory from DB
+    memory_manager.build_memory(session_id)
 
+    # 2. Get PREVIOUS history BEFORE adding current query
+    #    Critical: _memory_relevant must compare query against
+    #    past context only, not against itself
     history = memory_manager.get_memory_context(session_id)
 
+    # 3. Determine retrieval query BEFORE storing anything
     use_memory = _memory_relevant(history, query)
 
     if use_memory:
         rewritten_query = rewrite_query(history, query)
         retrieval_query = rewritten_query.strip()
+        # Safety check — if rewrite looks like it dropped important terms, use original
+        # e.g. original has EQ-001 but rewrite doesn't → use original
+        original_tokens = set(re.findall(r'\b[A-Z]{2,3}-\d{3,6}\b', query, re.IGNORECASE))
+        rewritten_tokens = set(re.findall(r'\b[A-Z]{2,3}-\d{3,6}\b', retrieval_query, re.IGNORECASE))
+        if original_tokens and not original_tokens.issubset(rewritten_tokens):
+            retrieval_query = query  # rewrite dropped equipment IDs — use original
+            logger.info(f"Rewrite dropped equipment IDs, using original query")
     else:
         retrieval_query = query
-    
 
-    # run RAG using standalone query
+    # 4. NOW store user message in DB + RAM
+    insert_chat_message(session_id, "user", query)
+    memory_manager.update_memory(session_id, "user", query)
+
+    # 5. Run RAG
     result = rag_answer(retrieval_query, query)
-
-    # add conversational history only to answer prompt
-    if history:
-        result["answer"] = f"{result['answer']}"
 
     answer = result.get("answer", "")
 
+    # 6. Store assistant response
     insert_chat_message(session_id, "assistant", answer)
     memory_manager.update_memory(session_id, "assistant", answer)
 
