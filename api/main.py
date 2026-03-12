@@ -55,6 +55,11 @@ from metadata.chat import (
     
 )
 
+from metadata.chat import (
+    delete_chat_session,
+    
+)
+
 from vectorstore.qdrant_client import (
     ensure_collection,
     delete_vectors,

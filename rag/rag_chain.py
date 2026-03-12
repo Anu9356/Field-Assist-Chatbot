@@ -5,6 +5,7 @@ import re
 import time
 from typing import Dict, Any, List, Optional, Tuple
 from rag.memory_manager import MemoryManager
+from rag.memory_manager import MemoryManager
 
 from api.logger import get_logger
 
