@@ -124,8 +124,6 @@ export const VoiceProvider = ({ children }: { children: ReactNode }) => {
   // --- Input Control ---
   const start_listening = async () => {
     if (browserInfo.supportsVoice) {
-      // *** CRITICAL UPDATE HERE: continuous: false ***
-      // This forces the browser to handle the "end of speech" detection automatically.
       await SpeechRecognition.startListening({ continuous: false, language: 'en-US' });
       startAudioAnalysis(); 
     }
@@ -169,7 +167,9 @@ export const VoiceProvider = ({ children }: { children: ReactNode }) => {
   const [rate, setRate] = useState(() => parseFloat(localStorage.getItem('tts_rate') || '1.0'));
   const [volume, setVolume] = useState(() => parseFloat(localStorage.getItem('tts_volume') || '1.0'));
   const [pitch, setPitch] = useState(1.0);
-  const [autoPlay, setAutoPlay] = useState(() => localStorage.getItem('tts_autoplay') !== 'false');
+  
+  // CHANGED DEFAULT TO FALSE
+  const [autoPlay, setAutoPlay] = useState(() => localStorage.getItem('tts_autoplay') === 'true');
 
   useEffect(() => { localStorage.setItem('tts_rate', rate.toString()); }, [rate]);
   useEffect(() => { localStorage.setItem('tts_volume', volume.toString()); }, [volume]);
