@@ -1,0 +1,132 @@
+/* src/features/chat_components/chat_input_area/chat_input_area.module.css */
+
+.footer {
+  position: relative; /* CRITICAL: Anchors the floating bubbles */
+  padding: 1rem;
+  width: 100%;
+}
+
+/* --- THE FLOATING COUNTDOWN BUBBLE --- */
+.countdownOverlay {
+  position: absolute;
+  bottom: calc(100% + 12px); /* Floats exactly above the input box */
+  left: 50%;
+  transform: translateX(-50%);
+  background-color: #2563eb; /* Blue 600 */
+  color: white;
+  padding: 0.5rem 1.25rem;
+  border-radius: 9999px; /* Pill shape */
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+  z-index: 50;
+  animation: popUp 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* --- FLOATING ERROR BUBBLE --- */
+.errorBanner {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  background-color: #ef4444; /* Red 500 */
+  color: white;
+  padding: 0.5rem 1.25rem;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+  z-index: 50;
+  animation: popUp 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes popUp {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 15px) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.countdownLabel, .errorContent {
+  font-size: 0.875rem;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.countdownNumber {
+  font-size: 1rem;
+  font-weight: 700;
+  display: inline-block;
+  min-width: 12px;
+  text-align: center;
+}
+
+.cancelButton, .closeErrorButton {
+  background-color: rgba(255, 255, 255, 0.2);
+  border: none;
+  border-radius: 50%;
+  padding: 0.25rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.2s ease;
+  color: white;
+}
+
+.cancelButton:hover, .closeErrorButton:hover {
+  background-color: rgba(255, 255, 255, 0.35);
+}
+
+/* --- STANDARD LAYOUT CLASSES --- */
+.footerContent {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  width: 100%;
+}
+
+.controlsGroup {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.zapButton {
+  padding: 0.65rem;
+  border-radius: 1.5rem;
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inputForm {
+  flex: 1;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.textInput {
+  flex: 1;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  border-width: 1px;
+  outline: none;
+  transition: all 0.2s;
+}
+
+.sendButton {
+  padding: 0.75rem 1.25rem;
+  border-radius: 0.5rem;
+  font-weight: 500;
+  transition: all 0.2s;
+}

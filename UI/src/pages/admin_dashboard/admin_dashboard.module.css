@@ -1,0 +1,98 @@
+/* Layout Wrapper */
+.container {
+  height: 100vh; /* Restore fixed height to enable internal scrolling */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden; /* Prevents global scroll */
+}
+
+/* Header Layout */
+.header {
+  height: 4rem; /* h-16 */
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 1.5rem;
+}
+
+.title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.subtitle {
+  font-size: 0.875rem;
+  margin-top: 0.125rem;
+}
+
+.userControls {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.userName {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.logoutBtn {
+  padding: 0.5rem 1rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  border: none;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+/* --- GRID LAYOUT --- */
+.gridLayout {
+  flex: 1; /* Takes remaining height */
+  display: grid;
+  grid-template-columns: 1fr;
+  overflow: hidden; /* Contains columns */
+}
+
+@media (min-width: 1024px) {
+  .gridLayout {
+    grid-template-columns: 24rem minmax(0, 1fr); 
+  }
+}
+
+.leftColumn {
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  overflow-y: auto; /* Enable Scroll */
+  height: 100%;     /* Fill container */
+}
+
+.rightColumn {
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  overflow-y: auto; /* Enable Scroll */
+  height: 100%;     /* Fill container */
+}
+
+/* NOTE: Specific scrollbar styles removed here so it uses src/index.css */
+
+/* Cards */
+.card {
+  border-radius: 0.75rem;
+}
+
+.cardPadding {
+  padding: 1.5rem;
+}
+
+.sectionTitle {
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}

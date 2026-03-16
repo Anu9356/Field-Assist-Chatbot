@@ -1,0 +1,96 @@
+.container {
+  position: relative;
+  display: inline-block;
+  margin: 0 0.25rem;
+  vertical-align: baseline;
+}
+
+.citationBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem; /* w-5 */
+  height: 1.25rem; /* h-5 */
+  font-size: 0.625rem; /* text-[10px] */
+  font-weight: 700;
+  color: #2563eb; /* blue-600 */
+  background-color: #dbeafe; /* blue-100 */
+  border-radius: 9999px;
+  transition: background-color 0.2s, color 0.2s;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+}
+
+/* Dark Mode support for button */
+:global(.dark) .citationBtn {
+  background-color: #1e3a8a; /* blue-900 */
+  color: #93c5fd; /* blue-300 */
+}
+
+.citationBtn:hover {
+  background-color: #2563eb; /* blue-600 */
+  color: #ffffff;
+}
+
+:global(.dark) .citationBtn:hover {
+  background-color: #3b82f6; /* blue-500 */
+  color: #ffffff;
+}
+
+.tooltip {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-bottom: 0.5rem;
+  width: 15rem; /* w-60 */
+  padding: 0.75rem;
+  background-color: #111827; /* gray-900 */
+  color: #ffffff;
+  font-size: 0.75rem; /* text-xs */
+  border-radius: 0.5rem;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+  z-index: 9999;
+  pointer-events: none;
+  display: block;
+  white-space: normal;
+  text-align: left;
+}
+
+.arrow {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border-width: 4px;
+  border-style: solid;
+  border-color: #111827 transparent transparent transparent;
+}
+
+.docName {
+  display: block;
+  font-weight: 700;
+  color: #93c5fd; /* blue-300 */
+  margin-bottom: 0.25rem;
+}
+
+.previewText {
+  display: block;
+  font-style: italic;
+  color: #d1d5db; /* gray-300 */
+  margin-bottom: 0.5rem;
+  line-height: 1.25;
+}
+
+.pageInfo {
+  display: block;
+  font-size: 0.625rem; /* text-[10px] */
+  color: #9ca3af; /* gray-400 */
+}
+
+.fallback {
+  color: #9ca3af; /* gray-400 */
+  font-size: 0.75rem;
+  margin: 0 0.25rem;
+}

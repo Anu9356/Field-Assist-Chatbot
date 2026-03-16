@@ -1,0 +1,143 @@
+/* Container Layout */
+.container {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+/* --- Drag & Drop Zone --- */
+.dropZone {
+  border-width: 2px;
+  border-style: dashed;
+  border-radius: 0.75rem;
+  padding: 2.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s ease-in-out;
+}
+
+.active { transform: scale(1.01); }
+
+.iconWrapper {
+  padding: 1rem;
+  border-radius: 9999px;
+  margin-bottom: 1rem;
+  transition: background-color 0.2s;
+}
+
+.textMain {
+  font-size: 1.125rem;
+  font-weight: 500;
+  text-align: center;
+}
+
+.textSub {
+  font-size: 0.875rem;
+  margin-top: 0.5rem;
+  text-align: center;
+}
+
+.errorBanner {
+  padding: 0.75rem;
+  border-width: 1px;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* --- Upload List --- */
+.uploadList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  animation: fadeIn 0.3s ease-in-out;
+  /* CRITICAL: Ensures list doesn't cause parent overflow */
+  min-width: 0; 
+}
+
+.uploadItem {
+  padding: 1rem;
+  border-radius: 0.5rem;
+  border-width: 1px;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  position: relative;
+  overflow: hidden;
+}
+
+.fileIcon {
+  padding: 0.5rem;
+  border-radius: 0.25rem;
+  flex-shrink: 0; /* Prevent icon squishing */
+}
+
+/* Info Area */
+.infoArea {
+  flex: 1;
+  min-width: 0; /* CRITICAL for text truncation */
+}
+
+.fileNameRow {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 0.375rem;
+  gap: 1rem; /* Prevent overlap */
+}
+
+.fileName {
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* Removed padding-right, handled by gap in parent */
+}
+
+.percent {
+  font-size: 0.75rem;
+  font-weight: 500;
+  flex-shrink: 0; /* Ensure percent text doesn't vanish */
+}
+
+.progressTrack {
+  width: 100%;
+  border-radius: 9999px;
+  height: 0.375rem;
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: 9999px;
+  transition: width 0.3s ease-out;
+}
+
+/* Status Icons */
+.successIcon { width: 1.25rem; height: 1.25rem; flex-shrink: 0; }
+.errorIcon { width: 1.25rem; height: 1.25rem; flex-shrink: 0; }
+
+.removeBtn {
+  margin-left: 0.5rem;
+  padding: 0.25rem;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 0.25rem;
+  opacity: 0;
+  transition: opacity 0.2s;
+  flex-shrink: 0;
+}
+
+.uploadItem:hover .removeBtn { opacity: 1; }
+
+@keyframes fadeIn { 
+  from { opacity: 0; transform: translateY(5px); } 
+  to { opacity: 1; transform: translateY(0); } 
+}

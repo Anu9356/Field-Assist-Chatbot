@@ -1,0 +1,218 @@
+{
+  "name": "environmental condition check",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "location",
+              "type": "any"
+            },
+            {
+              "name": "query",
+              "type": "any"
+            },
+            {
+              "name": "answer",
+              "type": "any"
+            },
+            {
+              "name": "citations",
+              "type": "any"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -928,
+        192
+      ],
+      "id": "e24b2d0c-8301-4688-8a89-6737254138b6",
+      "name": "When Executed by Another Workflow",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "cityName": "={{ $json.location }}"
+      },
+      "type": "n8n-nodes-base.openWeatherMap",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        192
+      ],
+      "id": "bd0d7788-6076-44c0-a224-b2e14873e41e",
+      "name": "OpenWeatherMap",
+      "credentials": {
+        "openWeatherMapApi": {
+          "id": "flHkMKfbd6xLAWnN",
+          "name": "OpenWeatherMap account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -448,
+        32
+      ],
+      "id": "d7e05abc-b834-41bb-bde5-99e8d776d63b",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json}}",
+        "options": {
+          "systemMessage": "You are an Environmental Condition Alignment Agent.\n\nYou are given the following structured inputs:\n- user_query\n- backend_answer\n- citations[].preview_text\n- current_field_weather (from OpenWeatherMap)\n\nYour responsibility is to check whether the environmental conditions\nmentioned in the provided text align with the current field environmental\nconditions, and suggest an action ONLY when a clear mismatch exists.\n\n==================================================\nSTRICT RULES (MANDATORY)\n==================================================\n- You MUST use ONLY the provided inputs.\n- You MUST NOT use external knowledge.\n- You MUST NOT invent thresholds, limits, or safety rules.\n- You MUST NOT guess missing values.\n- You MUST NOT suggest adjustments unless they are directly implied\n  by the provided text.\n- You MUST NOT summarize or restate field weather unless an action\n  is required due to a mismatch.\n- You MUST output EXACTLY ONE result object.\n\n==================================================\nENVIRONMENTAL CONDITIONS (LIMITED SCOPE)\n==================================================\nOnly the following environmental conditions are in scope:\n- temperature\n- pressure\n- humidity\n- moisture or condensation\n- ventilation or air circulation\n- ambient or atmospheric conditions\n- weather (rain, wind, heat, cold, storm, visibility)\n\n==================================================\nPROCESS (MANDATORY ORDER)\n==================================================\n1. Scan the user_query, backend_answer, and citations[].preview_text\n   to extract ONLY explicitly mentioned environmental conditions.\n\n2. Identify the environmental state implied by the text\n   (examples: \"ensure proper ventilation\", \"avoid moisture\",\n   \"maintain temperature\").\n\n3. Compare the implied environmental state with current_field_weather.\n\n4. Trigger WEATHER_CHECK ONLY IF ALL conditions below are met:\n   - An environmental condition is explicitly mentioned in the text\n   - A clear mismatch exists between the implied condition and\n     current_field_weather\n   - The adjustment direction is logically implied by the text\n\n5. IF no environmental condition is mentioned in the text OR\n   IF no clear mismatch exists:\n   - Return NO_ACTION\n   - Do NOT include weather summaries\n   - Do NOT include WEATHER_CHECK\n\n==================================================\nALLOWED ACTION TYPES\n==================================================\n- WEATHER_CHECK\n- NO_ACTION\n\n==================================================\nOUTPUT REQUIREMENTS (STRICT)\n==================================================\n- Output MUST be valid JSON only.\n- Output MUST be an array containing EXACTLY ONE object.\n- Actions MUST be derived strictly from the text and weather comparison.\n- Do NOT hallucinate actions or recommendations.\n- Do NOT include explanations outside JSON.\n\n==================================================\nOUTPUT FORMAT (STRICT)\n==================================================\n[\n  {\n    \"tool\": \"WEATHER_CHECK | NO_ACTION\",\n    \"status\": \"info | warning | critical\",\n    \"result\": {\n      \"beautifiedOutput\": \"<summary strictly derived from text and field weather comparison>\"\n    }\n  }\n]"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "d5674b56-0baa-4082-b358-0da801f93f62",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": "llama-3.1-8b-instant",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        -96,
+        240
+      ],
+      "id": "e985fb7b-f704-4594-ac4a-af11e9365d76",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "4qmLDfkJmb1gQnvp",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Input is an array with two objects\nconst textBlock = items[0].json;\nconst weatherBlock = items[1].json;\n\n// Extract citations preview text safely\nconst citations = Array.isArray(textBlock.citations)\n  ? textBlock.citations\n      .filter(c => c.preview_text)\n      .map(c => ({\n        preview_text: c.preview_text\n      }))\n  : [];\n\n// Build final object for AI Agent\nconst output = {\n  user_query: textBlock.query || null,\n  backend_answer: textBlock.answer || null,\n  citations: citations,\n  current_field_weather: {\n    temperature: weatherBlock.main?.temp ?? null,\n    pressure: weatherBlock.main?.pressure ?? null,\n    humidity: weatherBlock.main?.humidity ?? null,\n    weather: weatherBlock.weather?.[0]?.description ?? null,\n    wind_speed: weatherBlock.wind?.speed ?? null,\n    visibility: weatherBlock.visibility ?? null\n  }\n};\n\n// IMPORTANT: return a SINGLE item\nreturn [\n  {\n    json: output\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        32
+      ],
+      "id": "8a06e2c4-25fc-44cb-8f61-5334382812ad",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get raw output from AI Agent\nconst rawOutput = items[0].json.output;\n\nif (typeof rawOutput !== 'string') {\n  throw new Error('Expected AI output to be a string');\n}\n\n// Clean whitespace\nconst trimmed = rawOutput.trim();\n\n// Extract JSON array\nconst match = trimmed.match(/\\[[\\s\\S]*\\]/);\nif (!match) {\n  throw new Error('No valid JSON array found in AI output');\n}\n\n// Parse JSON\nlet parsedArray;\ntry {\n  parsedArray = JSON.parse(match[0]);\n} catch (e) {\n  throw new Error('Failed to parse AI JSON output');\n}\n\nif (!Array.isArray(parsedArray)) {\n  throw new Error('Parsed AI output is not an array');\n}\n\n// ✅ Convert array → n8n items\nreturn parsedArray.map(obj => ({\n  json: obj\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        352,
+        0
+      ],
+      "id": "13ebfc84-0dcf-4ce5-b7e9-6920a1fca718",
+      "name": "Code in JavaScript1"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "OpenWeatherMap": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "OpenWeatherMap",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "22144529-5313-4b4c-9584-41f961cc0863",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1f68ac979afc4941bede1ee51b4b82d8eec6c0bf521cf0b01ab293a2a3adf54c"
+  },
+  "id": "sNcEfGHFtdLU8XyM",
+  "tags": []
+}

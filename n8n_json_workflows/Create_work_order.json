@@ -1,0 +1,314 @@
+{
+  "name": "Create_work_order",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            },
+            {
+              "name": "answer"
+            },
+            {
+              "name": "technician_id"
+            },
+            {
+              "name": "task_id"
+            },
+            {
+              "name": "reason"
+            },
+            {
+              "name": "task_name"
+            },
+            {
+              "name": "task_description "
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -624,
+        80
+      ],
+      "id": "1bf51103-1cbc-44ff-a209-9581492364af",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "iLVjc1m7Ok4LwhKD",
+          "mode": "list",
+          "cachedResultName": "New_Data",
+          "cachedResultUrl": "/projects/yLfaqylq6J8DHfhK/datatables/iLVjc1m7Ok4LwhKD"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "task_id",
+              "keyValue": "={{ $json.task_id }}"
+            },
+            {
+              "keyName": "technician_id",
+              "keyValue": "={{ $json.technician_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -416,
+        80
+      ],
+      "id": "dd8fc5c0-c454-4999-8980-430ceaed98c8",
+      "name": "Get row(s)",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "f5a2e554-e4f2-4dfb-b0dd-bb3ee0c30633",
+              "leftValue": "={{$json[\"is_escalated\"]}}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -208,
+        80
+      ],
+      "id": "c91a9c5f-ab72-4bb1-9a17-2a5f35f3f385",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "sendTo": "anubhav.dhage@bluealtair.com",
+        "subject": "=Task Escalation Required – Task ID: {{ $('When Executed by Another Workflow').item.json.task_id }}\n | {{ $('When Executed by Another Workflow').item.json.task_name }}",
+        "message": "=<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"UTF-8\">\n<title>Task Escalation</title>\n</head>\n<body style=\"font-family: Arial, sans-serif; background-color: #f4f6f8; margin: 0; padding: 20px;\">\n\n  <table align=\"center\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" \n         style=\"background-color: #ffffff; border-radius: 8px; padding: 20px; box-shadow: 0 4px 10px rgba(0,0,0,0.05);\">\n    \n    <!-- Header -->\n    <tr>\n      <td align=\"center\" style=\"padding-bottom: 15px;\">\n        <h2 style=\"color: #d9534f; margin: 0;\">🚨 Task Escalation Notice</h2>\n      </td>\n    </tr>\n\n    <!-- Greeting -->\n    <tr>\n      <td style=\"font-size: 14px; color: #333333; padding-bottom: 15px;\">\n        Dear Supervisor,\n        <br><br>\n        I hope this message finds you well.\n        <br><br>\n        I would like to formally escalate the following task for your review and necessary action.\n      </td>\n    </tr>\n\n    <!-- Task Details Box -->\n    <tr>\n      <td style=\"background-color: #f8f9fa; padding: 15px; border-radius: 6px;\">\n        <h3 style=\"margin-top: 0; color: #343a40;\">📋 Task Details</h3>\n        <p style=\"margin: 5px 0;\"><strong>🆔 Task ID:</strong> {{ $('When Executed by Another Workflow').item.json.task_id }}</p>\n        <p style=\"margin: 5px 0;\"><strong>📝 Task Name:</strong> {{ $('When Executed by Another Workflow').item.json.task_name }}</p>\n        <p style=\"margin: 5px 0;\"><strong>👨‍🔧 Assigned Technician ID:</strong> {{ $('When Executed by Another Workflow').item.json.technician_id }}</p>\n      </td>\n    </tr>\n\n    <!-- Reason -->\n    <tr>\n      <td style=\"padding-top: 15px; font-size: 14px; color: #333333;\">\n        <h3 style=\"margin-bottom: 5px; color: #343a40;\">⚠️ Reason for Escalation</h3>\n        <p style=\"background-color: #fff3cd; padding: 10px; border-radius: 5px; margin-top: 5px;\">\n          {{ $('When Executed by Another Workflow').item.json.reason }}\n        </p>\n      </td>\n    </tr>\n\n    <!-- Description -->\n    <tr>\n      <td style=\"padding-top: 15px; font-size: 14px; color: #333333;\">\n        <h3 style=\"margin-bottom: 5px; color: #343a40;\">📄 Task Description</h3>\n        <p style=\"background-color: #e9ecef; padding: 10px; border-radius: 5px; margin-top: 5px;\">\n          {{ $('When Executed by Another Workflow').item.json['task_description '] }}\n        </p>\n      </td>\n    </tr>\n\n    <!-- Closing -->\n    <tr>\n      <td style=\"padding-top: 20px; font-size: 14px; color: #333333;\">\n        This task requires escalation due to the above-mentioned reason, which is impacting the expected progress and resolution timeline.\n        <br><br>\n        Your guidance and intervention would be highly appreciated to ensure timely completion.\n        <br><br>\n        Please let me know if any additional details are required.\n        <br><br>\n        Thank you for your support. 🙏\n        <br><br>\n  \n      </td>\n    </tr>\n\n  </table>\n\n</body>\n</html>",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        208,
+        0
+      ],
+      "id": "a47f2582-8c35-4166-a9cd-9be3e9df1e86",
+      "name": "Send a message",
+      "webhookId": "7119280a-b7ea-4b96-9b93-7e297748fc49",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "9exCk8B4JX6Wp0To",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "iLVjc1m7Ok4LwhKD",
+          "mode": "list",
+          "cachedResultName": "New_Data",
+          "cachedResultUrl": "/projects/yLfaqylq6J8DHfhK/datatables/iLVjc1m7Ok4LwhKD"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "technician_id",
+              "keyValue": "={{ $('When Executed by Another Workflow').item.json.technician_id }}"
+            },
+            {
+              "keyName": "task_id",
+              "keyValue": "={{ $('When Executed by Another Workflow').item.json.task_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "is_escalated": true,
+            "technician_id": "={{ $('When Executed by Another Workflow').item.json.technician_id }}",
+            "task_id": "={{ $('When Executed by Another Workflow').item.json.task_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "technician_id",
+              "displayName": "technician_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "task_id",
+              "displayName": "task_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "is_escalated",
+              "displayName": "is_escalated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "1eec769a-f43e-4e55-a305-24d00228da48",
+      "name": "Update row(s)"
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  \"tool\" : \"CREATE_WORK_ORDER\",\n  \"status\":\"SUCCESS\",\n  \"response\": \"Your task is already Escaleted to supervisor so you will recieve the confirmation and new task from supervisor, till then do not work regarding the current task\"\n}"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        64,
+        208
+      ],
+      "id": "6620cb90-8284-4768-b006-adb467e10697",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  \"tool\" : \"CREATE_WORK_ORDER\",\n  \"status\":\"SUCCESS\",\n  \"response\": \"Your Task is Escalated to supervisor, Thank You !\"\n}"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        0
+      ],
+      "id": "dcc85fe8-9f75-47d3-9420-711d4018a4e7",
+      "name": "Code in JavaScript2"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Get row(s)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s)": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Update row(s)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update row(s)": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "2f1bbe6b-ce0f-4766-898c-b74e213a3501",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1f68ac979afc4941bede1ee51b4b82d8eec6c0bf521cf0b01ab293a2a3adf54c"
+  },
+  "id": "HWFJqVQFuuUs20Bt",
+  "tags": []
+}

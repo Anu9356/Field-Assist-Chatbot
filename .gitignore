@@ -1,0 +1,15 @@
+__pycache__/
+__pycache__
+.venv/
+.venv
+env
+.env
+venv
+.vscode/
+# Ignore all pgadmin runtime data
+pgadmin/*
+
+# But keep server configuration
+!pgadmin/servers.json
+minio_data/
+tests/

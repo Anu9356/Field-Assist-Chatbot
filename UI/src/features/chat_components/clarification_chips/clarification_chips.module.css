@@ -1,0 +1,58 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  background-color: #eff6ff;
+  border-radius: 0.5rem;
+  border: 1px solid #dbeafe;
+}
+
+:global(.dark) .container {
+  background-color: rgba(30, 58, 138, 0.2);
+  border-color: #1e40af;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #1d4ed8;
+}
+
+:global(.dark) .header {
+  color: #93c5fd;
+}
+
+.chipList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.chip {
+  padding: 0.375rem 0.75rem;
+  background-color: white;
+  border: 1px solid #bfdbfe;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  color: #2563eb;
+  transition: all 0.2s;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  cursor: pointer;
+}
+
+:global(.dark) .chip {
+  background-color: #1f2937;
+  border-color: #1d4ed8;
+  color: #93c5fd;
+}
+
+.chip:hover {
+  background-color: #2563eb;
+  color: white;
+  border-color: #2563eb;
+}

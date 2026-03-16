@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+:root {
+  /* Default (Light Mode) */
+  --brand-primary: #2563EB;
+  --brand-secondary: #4F46E5;
+  
+  --ui-bg: #F3F4F6;
+  --ui-card: #FFFFFF;
+  --ui-text: #1F2937;
+  --ui-border: #E5E7EB;
+}
+
+/* Dark Mode */
+.dark {
+  --brand-primary: #3B82F6;
+  --brand-secondary: #6366F1;
+  --ui-bg: #111827;
+  --ui-card: #1F2937;
+  --ui-text: #F9FAFB;
+  --ui-border: #374151;
+}
+
+/* High Contrast Mode */
+.high-contrast {
+  --brand-primary: #0000FF;
+  --brand-secondary: #000000;
+  --ui-bg: #FFFFFF;
+  --ui-card: #FFFFFF;
+  --ui-text: #000000;
+  --ui-border: #000000;
+}
+
+/* Theme Application */
+@theme {
+  --color-brand-primary: var(--brand-primary);
+  --color-brand-secondary: var(--brand-secondary);
+  --color-ui-bg: var(--ui-bg);
+  --color-ui-card: var(--ui-card);
+  --color-ui-text: var(--ui-text);
+  --color-ui-border: var(--ui-border);
+}
+
+body {
+  background-color: var(--ui-bg);
+  color: var(--ui-text);
+  transition: background-color 0.2s, color 0.2s;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+/* Track (Background) */
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+  border: 2px solid transparent; 
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: #9ca3af;
+}
+
+/* Handle - Dark Mode */
+.dark ::-webkit-scrollbar-thumb {
+  background-color: #4b5563;
+}
+
+/* Handle Hover - Dark Mode */
+.dark ::-webkit-scrollbar-thumb:hover {
+  background-color: #6b7280;
+}
+
+/* Corner */
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
