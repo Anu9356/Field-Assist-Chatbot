@@ -798,7 +798,12 @@ def query_rag(
         )
     }
 
-    n8n_response = send_to_n8n(n8n_payload)
+    try:
+        n8n_response = send_to_n8n(n8n_payload)
+
+    except Exception as e:
+        logger.error("Failed to send request to n8n", extra={"error": str(e)})
+        n8n_response = None
 
     # Auto-title new chats (only if still default)
     try:
