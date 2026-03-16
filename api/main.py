@@ -62,16 +62,6 @@ from metadata.postgres_client import (
     init_diagram_index,               # EPIC-04: diagram index table
 )
 
-from metadata.chat import (
-    delete_chat_session,
-    
-)
-
-from metadata.chat import (
-    delete_chat_session,
-    
-)
-
 from vectorstore.qdrant_client import (
     ensure_collection,
     delete_vectors,
