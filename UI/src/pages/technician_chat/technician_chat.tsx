@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import clsx from 'clsx'; // Ensure clsx is imported
+import clsx from 'clsx';
 import { use_chat } from '../../context/chat_context';
 import { MessageBubble } from '../../features/chat_components/message_bubble/message_bubble';
 import { use_voice } from '../../context/voice_context';
@@ -17,7 +17,19 @@ import { VoiceHelpModal } from '../../features/voice_components/voice_help_modal
 import styles from './technician_chat.module.css';
 
 export const TechnicianChat = () => {
-  const { messages, is_thinking, send_message } = use_chat();
+  const { 
+    messages, 
+    is_thinking, 
+    send_message, 
+    pending_scroll_to, 
+    clear_pending_scroll, 
+    clear_highlight,
+    search_history,
+    clear_search,
+    search_results,
+    is_searching,
+    open_message
+  } = use_chat();
   const { 
     transcript, is_listening, stop_listening, start_listening, reset_transcript,
     is_microphone_available,
@@ -35,6 +47,8 @@ export const TechnicianChat = () => {
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [showMicTest, setShowMicTest] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [inlineQuery, setInlineQuery] = useState('');
+  const [inlineSearched, setInlineSearched] = useState(false);
   
   // Refs
   const countdownIntervalRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -97,8 +111,17 @@ export const TechnicianChat = () => {
 
   const handleSendMessage = async () => {
     if (!input.trim()) return;
-    playAudioCue('success');
-    const temp = input; setInput(''); setCountdown(null); setVoiceError(null); reset_transcript(); 
+    
+    // Mute the success chime if the user is just typing in text mode
+    if (isContinuousMode || countdown !== null || is_listening) {
+        playAudioCue('success');
+    }
+    
+    const temp = input; 
+    setInput(''); 
+    setCountdown(null); 
+    setVoiceError(null); 
+    reset_transcript(); 
     await send_message(temp);
   };
 
@@ -190,6 +213,41 @@ export const TechnicianChat = () => {
     return () => { if (countdownIntervalRef.current) clearTimeout(countdownIntervalRef.current); };
   }, [countdown]);
 
+  // 10. Deep link scroll
+  useEffect(() => {
+    if (!pending_scroll_to) return;
+    const id = `message-${pending_scroll_to}`;
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      clear_pending_scroll();
+      setTimeout(() => clear_highlight(), 2500);
+    } else {
+      // try again shortly after messages render
+      const t = setTimeout(() => {
+        const el2 = document.getElementById(id);
+        if (el2) {
+          el2.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          clear_pending_scroll();
+          setTimeout(() => clear_highlight(), 2500);
+        }
+      }, 300);
+      return () => clearTimeout(t);
+    }
+  }, [pending_scroll_to, messages, clear_pending_scroll, clear_highlight]);
+
+  const handleInlineSearch = async () => {
+    if (!inlineQuery.trim()) return;
+    setInlineSearched(true);
+    await search_history(inlineQuery.trim());
+  };
+
+  const handleInlineClear = () => {
+    setInlineQuery('');
+    setInlineSearched(false);
+    clear_search();
+  };
+
   return (
     <div className={clsx(styles.container, "bg-gray-50 dark:bg-gray-900 transition-colors duration-300" )}>
       <ChatSidebar is_mobile_open={isSidebarOpen} on_close={() => setIsSidebarOpen(false)} />
@@ -216,6 +274,39 @@ export const TechnicianChat = () => {
           onOpenHelp={() => setShowHelp(true)}
           onOpenMicTest={() => setShowMicTest(true)}
         />
+
+        {/* Inline Search */}
+        <div className={styles.inlineSearch}>
+          <div className={styles.inlineSearchRow}>
+            <input
+              className={styles.inlineSearchInput}
+              placeholder="Search in chat history..."
+              value={inlineQuery}
+              onChange={(e) => setInlineQuery(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleInlineSearch(); }}
+            />
+            <button className={styles.inlineSearchBtn} onClick={handleInlineSearch}>Search</button>
+            <button className={styles.inlineClearBtn} onClick={handleInlineClear}>Clear</button>
+          </div>
+          {is_searching && <div className={styles.inlineSearchHint}>Searching…</div>}
+          {!is_searching && inlineSearched && search_results.length === 0 && (
+            <div className={styles.inlineSearchHint}>No results found.</div>
+          )}
+          {!is_searching && search_results.length > 0 && (
+            <div className={styles.inlineResults}>
+              {search_results.slice(0, 5).map(r => (
+                <button
+                  key={`${r.session_id}-${r.message_id}-inline`}
+                  className={styles.inlineResultItem}
+                  onClick={() => open_message(r.session_id, r.message_id)}
+                >
+                  <span className={styles.inlineResultTitle}>{r.session_title || 'Chat'}</span>
+                  <span className={styles.inlineResultText}>{r.summary}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         <main className={styles.chatMain}>
           <div className={styles.chatContainer}>

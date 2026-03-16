@@ -29,10 +29,11 @@ RUN apt-get update \
 # ----------------------------
 # Python dependencies
 # ----------------------------
-COPY requirements.txt .
+COPY requirements.txt /tmp/requirements.txt
 
 RUN pip install --upgrade pip \
- && pip install -r requirements.txt
+ && pip install --no-cache-dir -r /tmp/requirements.txt
+
 # ----------------------------
 # HuggingFace cache (writable in Docker)
 # ----------------------------
@@ -41,7 +42,7 @@ ENV TRANSFORMERS_CACHE=/app/.cache/hf/transformers
 ENV HF_HUB_DISABLE_TELEMETRY=1
 ENV TOKENIZERS_PARALLELISM=false
 
-## ----------------------------
+# ----------------------------
 # NLTK (offline, CVE-safe)
 # ----------------------------
 ENV NLTK_DATA=/usr/local/nltk_data
@@ -63,7 +64,7 @@ RUN pip install \
 # ----------------------------
 # App code
 # ----------------------------
-COPY . .
+COPY . /app
 
 EXPOSE 8000
 CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]

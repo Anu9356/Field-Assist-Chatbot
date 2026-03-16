@@ -1,4 +1,4 @@
-import type { ChatSession, Message, ChatResponse, Document } from '../types/index';
+import type { ChatSession, Message, ChatResponse, Document, Bookmark, SearchResult } from '../types/index';
 
 // --- CONFIGURATION ---
 // Ensure this matches your running FastAPI URL
@@ -6,7 +6,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 // --------------------------------------------------------------------------
 // IMPORTANT: Set this to 'false' to use the Real Python Backend!
-const USE_MOCK_API = false; 
+const USE_MOCK_API = false;
 // --------------------------------------------------------------------------
 
 interface ApiService {
@@ -16,7 +16,15 @@ interface ApiService {
   createSession(title?: string): Promise<ChatSession>;
   sendMessage(sessionId: string, text: string): Promise<ChatResponse>;
   submitFeedback(messageId: string, rating: 'positive' | 'negative', reason?: string): Promise<void>;
-  
+  deleteSession(sessionId: string): Promise<void>;
+  updateSessionTitle(sessionId: string, title: string): Promise<ChatSession>;
+  searchHistory(params: { query?: string; startDate?: string; endDate?: string; limit?: number; offset?: number }): Promise<{ results: SearchResult[]; count: number }>;
+
+  // Bookmarks
+  createBookmark(sessionId: string, messageId: string): Promise<Bookmark>;
+  listBookmarks(limit?: number, offset?: number): Promise<{ results: Bookmark[]; count: number }>;
+  deleteBookmark(bookmarkId: string): Promise<void>;
+
   // Documents (Placeholders for now)
   getDocuments(): Promise<Document[]>;
   uploadFiles(files: File[]): Promise<Document[]>;
@@ -25,19 +33,55 @@ interface ApiService {
   getDocumentViewUrl(id: string): Promise<string>;
 }
 
+const normalizeSession = (session: any): ChatSession => {
+  return {
+    id: session?.id ?? session?.session_id ?? session?.sessionId ?? '',
+    title: session?.title ?? 'New Chat',
+    created_at: session?.created_at ?? session?.updated_at ?? new Date().toISOString(),
+  };
+};
+
+const normalizeMessage = (message: any, index: number): Message => {
+  const role = message?.role === 'assistant' ? 'ai' : message?.role;
+  const created = message?.timestamp ?? message?.created_at ?? new Date().toISOString();
+  return {
+    id: message?.id ?? `${created}-${index}`,
+    server_id: message?.id ?? undefined,
+    role: role ?? 'ai',
+    content: message?.content ?? '',
+    timestamp: created,
+    citations: message?.citations,
+    conflicts: message?.conflicts,
+    confidence_score: message?.confidence_score,
+    suggestions: message?.suggestions,
+    is_error: message?.is_error,
+    feedback: message?.feedback,
+    analysis: message?.analysis,
+  };
+};
+
 // ============================================================================
 // 1. REAL API CLIENT (Chat Integrated)
 // ============================================================================
 class RealApiClient implements ApiService {
-  
+
   /**
-   * Generic fetch wrapper to handle errors
+   * Generic fetch wrapper to handle errors and auth
    */
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     try {
+      const token = localStorage.getItem('token');
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
       const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-        headers: { 
-          'Content-Type': 'application/json',
+        headers: {
+          ...headers,
+          ...(options.headers as object),
         },
         ...options,
       });
@@ -54,16 +98,18 @@ class RealApiClient implements ApiService {
     }
   }
 
-  async sendMessage(sessionId: string, text: string): Promise<ChatResponse> {
-    // BUG FIX: Use /chat/{sessionId} — returns visual, conflicts, metadata
-    // /query endpoint does NOT return the visual payload
-    const data = await this.request<any>(`/chat/${sessionId}`, {
+  async sendMessage(_sessionId: string, text: string): Promise<ChatResponse> {
+    if (!_sessionId) {
+      throw new Error("Session ID is required");
+    }
+    const data = await this.request<any>(`/query/${_sessionId}`, {
       method: 'POST',
       body: JSON.stringify({ query: text })
     });
 
     const aiMessage: Message = {
       id: Date.now().toString(),
+      server_id: undefined,
       role: 'ai',
       content: data.answer,
       timestamp: new Date().toISOString(),
@@ -87,33 +133,86 @@ class RealApiClient implements ApiService {
     return { message: aiMessage };
   }
 
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.request<void>(`/chat/${sessionId}`, { method: 'DELETE' });
+  }
+
+  async updateSessionTitle(sessionId: string, title: string): Promise<ChatSession> {
+    const res = await this.request<any>(`/chat/${sessionId}/title`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title })
+    });
+    return normalizeSession(res);
+  }
+
+  async searchHistory(params: { query?: string; startDate?: string; endDate?: string; limit?: number; offset?: number }) {
+    const qs = new URLSearchParams();
+    if (params.query) qs.set('query', params.query);
+    if (params.startDate) qs.set('start_date', params.startDate);
+    if (params.endDate) qs.set('end_date', params.endDate);
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.offset) qs.set('offset', String(params.offset));
+
+    const res = await this.request<any>(`/chat/search?${qs.toString()}`);
+    const results = (res?.results || []).map((r: any) => ({
+      message_id: r.message_id,
+      session_id: r.session_id,
+      session_title: r.session_title,
+      role: r.role === 'assistant' ? 'ai' : r.role,
+      content: r.content,
+      created_at: r.created_at,
+      summary: r.summary,
+      deep_link: r.deep_link,
+    })) as SearchResult[];
+    return { results, count: res?.count ?? results.length };
+  }
+
+  async createBookmark(sessionId: string, messageId: string): Promise<Bookmark> {
+    const res = await this.request<any>(`/chat/${sessionId}/bookmark`, {
+      method: 'POST',
+      body: JSON.stringify({ message_id: messageId }),
+    });
+    return res as Bookmark;
+  }
+
+  async listBookmarks(limit: number = 50, offset: number = 0): Promise<{ results: Bookmark[]; count: number }> {
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const res = await this.request<any>(`/chat/bookmarks?${qs.toString()}`);
+    return { results: res?.results || [], count: res?.count ?? 0 };
+  }
+
+  async deleteBookmark(bookmarkId: string): Promise<void> {
+    await this.request<void>(`/chat/bookmarks/${bookmarkId}`, { method: 'DELETE' });
+  }
+
   // --- DOCUMENTS (INTEGRATED) ---
 
   async getDocuments(): Promise<Document[]> {
-    // Hits the GET /admin/documents endpoint in main.py
     return this.request<Document[]>('/admin/get_documents');
   }
 
   async uploadFiles(files: File[]): Promise<Document[]> {
     const formData = new FormData();
-    files.forEach(f => formData.append('files', f)); // 'files' matches FastAPI parameter
-    
-    // We use raw fetch here because we need to NOT set Content-Type to json
-    // (browser sets multipart/form-data boundary automatically)
-    const res = await fetch(`${API_BASE_URL}/admin/upload`, { 
-        method: 'POST', 
-        body: formData 
+    files.forEach(f => formData.append('files', f));
+
+    const token = localStorage.getItem('token');
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch(`${API_BASE_URL}/admin/upload`, {
+      method: 'POST',
+      headers,
+      body: formData
     });
-    
+
     if (!res.ok) throw new Error("Upload failed");
     return res.json();
   }
 
   async deleteDocument(id: string): Promise<void> {
-    // Backend expects: DELETE /admin/document?document_name=...
     const params = new URLSearchParams({ document_name: id });
-    await this.request<void>(`/admin/document?${params.toString()}`, { 
-      method: 'DELETE' 
+    await this.request<void>(`/admin/document?${params.toString()}`, {
+      method: 'DELETE'
     });
   }
 
@@ -121,52 +220,23 @@ class RealApiClient implements ApiService {
     return `${API_BASE_URL}/documents/${id}/view`;
   }
 
-  // --- SESSION MANAGEMENT (real backend endpoints) ---
-
-  async getSessions(): Promise<ChatSession[]> {
-    try {
-      const data = await this.request<any[]>('/chat/list');
-      return (data || []).map((s: any) => ({
-        id: String(s.session_id ?? s.id),
-        title: s.title ?? 'Chat',
-        created_at: s.created_at ?? new Date().toISOString(),
-      }));
-    } catch {
-      return []; // non-fatal — app works without session list
-    }
+  // --- PLACEHOLDERS (Session mgmt if not ready on backend) ---
+  async getSessions() { 
+    const sessions = await this.request<any[]>('/chat/list');
+    return (sessions || []).map(normalizeSession);
+  } 
+  async getSessionMessages(id: string) { 
+    const res = await this.request<any>(`/chat/${id}/history`);
+    const messages = res?.messages || [];
+    return messages.map((m: any, i: number) => normalizeMessage(m, i));
   }
-
-  async getSessionMessages(sessionId: string): Promise<Message[]> {
-    try {
-      const data = await this.request<any>(`/chat/${sessionId}/history`);
-      return (data?.messages || []).map((m: any) => ({
-        id: m.id ?? Date.now().toString(),
-        role: m.role === 'user' ? 'user' : 'ai',
-        content: m.content ?? '',
-        timestamp: m.timestamp ?? new Date().toISOString(),
-        citations: m.citations ?? [],
-        visual: m.visual ?? null,
-      }));
-    } catch {
-      return [];
-    }
+  
+  async createSession(title: string = "New Chat") { 
+    const session = await this.request<any>(`/chat/new?title=${encodeURIComponent(title)}`, { method: 'POST' });
+    return normalizeSession(session);
   }
-
-  async createSession(title: string = 'New Chat'): Promise<ChatSession> {
-    // Calls POST /chat/new on the backend — returns a real DB session_id
-    const data = await this.request<any>('/chat/new', {
-      method: 'POST',
-      body: JSON.stringify({ title }),
-    });
-    return {
-      id: String(data.session_id ?? data.id),
-      title: data.title ?? title,
-      created_at: data.created_at ?? new Date().toISOString(),
-    };
-  }
-
-  async submitFeedback() {}
-  async updateDocument(id: string, updates: Partial<Document>) { return {} as Document; }
+  async submitFeedback(_msgId: string, _rating: 'positive' | 'negative', _reason?: string) { return; }
+  async updateDocument(_id: string, _updates: Partial<Document>) { return {} as Document; }
 }
 
 // ============================================================================
@@ -177,36 +247,42 @@ class MockApiClient implements ApiService {
   async getSessions() { return []; }
   async getSessionMessages() { return []; }
   async createSession() { return { id: '1', title: 'Mock', created_at: '' }; }
-  
+  async deleteSession() { }
+  async updateSessionTitle() { return { id: '1', title: 'Mock', created_at: '' } as ChatSession; }
+  async searchHistory() { return { results: [], count: 0 }; }
+  async createBookmark() { return {} as Bookmark; }
+  async listBookmarks() { return { results: [], count: 0 }; }
+  async deleteBookmark() { }
+
   async sendMessage(id: string, text: string) {
     await this.wait(2000); // Simulate AI Thinking
-    
+
     // Add User Message
-    if(!this.messages[id]) this.messages[id] = [];
+    if (!this.messages[id]) this.messages[id] = [];
     this.messages[id].push({ id: Date.now().toString(), role: 'user', content: text, timestamp: new Date().toISOString() });
-    
+
     // Add AI Message
     const aiMsg: Message = {
-      id: (Date.now() + 1).toString(), 
-      role: 'ai', 
-      content: `Here is the info about **${text}**.\n\n### Specifications\n| Type | Value |\n| :--- | :--- |\n| Max Pressure | 500 PSI |\n| Flow Rate | 20 L/min |\n\nCheck the manual [1] for more details.`, 
+      id: (Date.now() + 1).toString(),
+      role: 'ai',
+      content: `Here is the info about **${text}**.\n\n### Specifications\n| Type | Value |\n| :--- | :--- |\n| Max Pressure | 500 PSI |\n| Flow Rate | 20 L/min |\n\nCheck the manual [1] for more details.`,
       timestamp: new Date().toISOString(),
       citations: [{
         id: 'c1', doc_name: 'Manual v1', page_number: 10, preview_text: 'Ref section 10', file_url: undefined
       }]
     };
     this.messages[id].push(aiMsg);
-    
+
     return { message: aiMsg };
   }
-  wait(arg0: number) {
+  wait(_arg0: number) {
     throw new Error('Method not implemented.');
   }
-  
-  async submitFeedback() {}
+
+  async submitFeedback(_msgId: string, _rating: 'positive' | 'negative', _reason?: string) { }
   async getDocuments() { return []; }
   async uploadFiles() { return []; }
-  async deleteDocument() {}
+  async deleteDocument() { }
   async updateDocument() { return {} as any; }
   async getDocumentViewUrl() { return '#'; }
 }

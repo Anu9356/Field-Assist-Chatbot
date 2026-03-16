@@ -6,9 +6,12 @@ import time
 import json
 from urllib.parse import unquote_plus
 from typing import List, Optional, Dict
+import re
+import re
+from datetime import datetime
 
 import nltk
-from fastapi import FastAPI, Request, HTTPException, BackgroundTasks, Query, UploadFile, File
+from fastapi import FastAPI, Request, HTTPException, BackgroundTasks, Query, UploadFile, File, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -44,15 +47,19 @@ from metadata.postgres_client import (
     delete_document,
     delete_by_object_key,
     init_extended_schema,
+    init_user_table,
     create_chat_session,
     list_active_sessions,
+    list_user_sessions,
+    list_guest_sessions,
     get_full_chat_history,
-    init_diagram_index,               # EPIC-04: diagram index table
-)
-
-from metadata.chat import (
     delete_chat_session,
-    
+    search_chat_messages,
+    update_chat_title,
+    create_bookmark,
+    list_bookmarks,
+    delete_bookmark,
+    init_diagram_index,               # EPIC-04: diagram index table
 )
 
 from metadata.chat import (
@@ -67,6 +74,8 @@ from vectorstore.qdrant_client import (
 )
 
 from rag.rag_chain import rag_answer,rag_answer_with_memory
+from auth.dependencies import get_current_user
+from api.auth_routes import router as auth_router
 
 
 logging.basicConfig(level=logging.INFO)
@@ -77,6 +86,7 @@ logger = get_logger("api.main")
 HIGHLIGHT_PREFIX = os.getenv("HIGHLIGHT_PREFIX", "highlights/")
 
 app = FastAPI(title="Field Assist RAG API", version="1.0.0")
+app.include_router(auth_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -97,56 +107,310 @@ class NewSessionRequest(BaseModel):
     user_id: Optional[str] = None
     title: Optional[str] = "New Chat"
 
+class BookmarkCreateRequest(BaseModel):
+    message_id: str
+
+class ChatTitleUpdateRequest(BaseModel):
+    title: str
+
 @app.post("/chat/new")
-def create_new_chat(
-    user_id: Optional[str] = Query(None, description="User ID"),
-    title: Optional[str] = Query("New Chat", description="Session title"),
-):
-    session_id = create_chat_session(user_id=user_id, title=title)
+def create_new_chat(title: Optional[str] = None, user=Depends(get_current_user)):
+    user_id = user.get("user_id")
+    role = user.get("role")
+    
+    if role == "guest":
+        session_id = create_chat_session(title or "New Chat", guest_id=str(user_id))
+    else:
+        session_id = create_chat_session(title or "New Chat", user_id=int(user_id))
+
     return {
         "session_id": session_id,
         "title":      title,
         "user_id":    user_id,
     }
 
-@app.post("/chat/{session_id}")
-def chat_with_memory(
-    session_id: str,
-    req: ChatRequest,
-    debug: bool = Query(False)
-):
-    result = rag_answer_with_memory(req.query, session_id)
+# @app.post("/chat/{session_id}")
+# def chat_with_memory(
+#     session_id: str,
+#     req: ChatRequest,
+#     debug: bool = Query(False)
+# ):
+#     result = rag_answer_with_memory(req.query, session_id)
 
-    if debug:
-        return result
+#     if debug:
+#         return result
 
-    return {
-        "answer": result.get("answer"),
-        "confidence_score": result.get("confidence_score"),
-        "confidence_label": result.get("confidence_label"),
-        "confidence_reason": result.get("confidence_reason"),
-        "citations": _dedup_citations((result.get("citations") or [])[:6])[:3],
-        "visual": result.get("visual"),           # EPIC-04: diagram viewer data
-        "conflicts": result.get("conflicts"),
+#     return {
+#         "answer": result.get("answer"),
+#         "confidence_score": result.get("confidence_score"),
+#         "confidence_label": result.get("confidence_label"),
+#         "confidence_reason": result.get("confidence_reason"),
+#         "citations": _dedup_citations((result.get("citations") or [])[:6])[:3],
+#         "visual": result.get("visual"),           # EPIC-04: diagram viewer data
+        # "conflicts": result.get("conflicts"),
         # "highlighted_pdf_url": result.get("highlighted_pdf_url"),
-        "time_taken_seconds": (result.get("timing") or {}).get("total_s"),
-        "metadata": result.get("metadata"),
-    }
+#         "time_taken_seconds": (result.get("timing") or {}).get("total_s"),
+#         "metadata": result.get("metadata"),
+    # }
 
 
 @app.get("/chat/list")
-def list_chats(user_id: Optional[str] = Query(None, description="Filter sessions by user_id")):
-    """List all sessions, optionally filtered by user_id."""
-    sessions = list_active_sessions(user_id=user_id)
+def list_chats(user=Depends(get_current_user)):
+    user_id = user.get("user_id")
+    role = user.get("role")
+    
+    if role == "guest":
+        sessions = list_guest_sessions(str(user_id))
+    else:
+        sessions = list_user_sessions(int(user_id))
+    
     return sessions
 
 @app.get("/chat/{session_id}/history")
-def get_chat_history(session_id: str):
+def get_chat_history(session_id: str, user=Depends(get_current_user)):
     history = get_full_chat_history(session_id)
     return {
         "session_id": session_id,
         "messages": history
     }
+
+
+def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        return datetime.fromisoformat(value)
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid date format. Use ISO 8601 like 2026-03-16T12:30:00Z",
+        )
+
+
+def _summary(text: str, max_len: int = 160) -> str:
+    txt = (text or "").strip().replace("\n", " ")
+    if len(txt) <= max_len:
+        return txt
+    return txt[: max_len - 1].rstrip() + "…"
+
+
+def _deep_link(session_id: str, message_id: str) -> str:
+    return f"/chat?session_id={session_id}#message-{message_id}"
+
+
+def _auto_title(query: str, answer: str, max_len: int = 12) -> str:
+    q = re.sub(r"\s+", " ", (query or "").strip())
+    a = re.sub(r"\s+", " ", (answer or "").strip())
+    if not q:
+        return "New Chat"
+    q_words = q.split()[:6]
+    a_words = a.split()[:6]
+    title = " ".join(q_words)
+    if a_words:
+        title = f"{title} - {' '.join(a_words)}"
+    if len(title) > max_len:
+        title = title[: max_len - 3].rstrip() + "..."
+    return title
+
+
+def _safe_user_id(user) -> Dict[str, Optional[str]]:
+    user_id = user.get("user_id")
+    role = user.get("role")
+    out = {"role": role, "user_id": None, "guest_id": None}
+    if role == "guest":
+        out["guest_id"] = str(user_id)
+        return out
+    try:
+        out["user_id"] = int(user_id)
+    except Exception:
+        out["guest_id"] = str(user_id)
+    return out
+
+
+@app.delete("/chat/{session_id}")
+def delete_chat(session_id: str, user=Depends(get_current_user)):
+    ident = _safe_user_id(user)
+    if ident["role"] == "guest" or ident["user_id"] is None:
+        deleted = delete_chat_session(session_id, guest_id=ident["guest_id"])
+    else:
+        deleted = delete_chat_session(session_id, user_id=ident["user_id"])
+    # Fallback: try alternate owner match if role/user_id mismatch
+    if not deleted and ident["guest_id"] and ident["user_id"] is None:
+        try:
+            alt_user_id = int(ident["guest_id"])
+            deleted = delete_chat_session(session_id, user_id=alt_user_id)
+        except Exception:
+            pass
+    if not deleted and ident["user_id"] is not None:
+        deleted = delete_chat_session(session_id, guest_id=str(ident["user_id"]))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    return {"status": "deleted", "session_id": session_id}
+
+
+@app.patch("/chat/{session_id}/title")
+def update_chat_title_endpoint(
+    session_id: str,
+    req: ChatTitleUpdateRequest,
+    user=Depends(get_current_user),
+):
+    title = (req.title or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Title cannot be empty")
+    if len(title) > 120:
+        raise HTTPException(status_code=400, detail="Title too long (max 120 chars)")
+
+    ident = _safe_user_id(user)
+    if ident["role"] == "guest" or ident["user_id"] is None:
+        updated = update_chat_title(session_id, title, guest_id=ident["guest_id"])
+    else:
+        updated = update_chat_title(session_id, title, user_id=ident["user_id"])
+    if not updated and ident["guest_id"] and ident["user_id"] is None:
+        try:
+            alt_user_id = int(ident["guest_id"])
+            updated = update_chat_title(session_id, title, user_id=alt_user_id)
+        except Exception:
+            pass
+    if not updated and ident["user_id"] is not None:
+        updated = update_chat_title(session_id, title, guest_id=str(ident["user_id"]))
+
+    if not updated:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    return {"status": "updated", "session_id": session_id, "title": title}
+
+
+@app.get("/chat/search")
+def search_chat_history(
+    query: Optional[str] = Query(None, description="Keyword query"),
+    start_date: Optional[str] = Query(None, description="ISO 8601 start datetime"),
+    end_date: Optional[str] = Query(None, description="ISO 8601 end datetime"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user=Depends(get_current_user),
+):
+    if not query and not start_date and not end_date:
+        return {"results": [], "count": 0}
+
+    start_dt = _parse_datetime(start_date)
+    end_dt = _parse_datetime(end_date)
+    if start_dt and end_dt and start_dt > end_dt:
+        raise HTTPException(status_code=400, detail="start_date must be <= end_date")
+
+    user_id = user.get("user_id")
+    role = user.get("role")
+    if role == "guest":
+        rows = search_chat_messages(
+            guest_id=str(user_id),
+            query=query,
+            start_date=start_dt,
+            end_date=end_dt,
+            limit=limit,
+            offset=offset,
+        )
+    else:
+        rows = search_chat_messages(
+            user_id=int(user_id),
+            query=query,
+            start_date=start_dt,
+            end_date=end_dt,
+            limit=limit,
+            offset=offset,
+        )
+
+    results = [
+        {
+            "message_id": r.get("message_id"),
+            "session_id": r.get("session_id"),
+            "session_title": r.get("session_title"),
+            "role": r.get("role"),
+            "content": r.get("content"),
+            "created_at": r.get("created_at"),
+            "summary": _summary(r.get("content") or ""),
+            "deep_link": _deep_link(r.get("session_id"), r.get("message_id")),
+        }
+        for r in rows
+    ]
+    return {"results": results, "count": len(results)}
+
+
+@app.post("/chat/{session_id}/bookmark")
+def create_bookmark_for_message(
+    session_id: str,
+    req: BookmarkCreateRequest,
+    user=Depends(get_current_user),
+):
+    user_id = user.get("user_id")
+    role = user.get("role")
+    try:
+        if role == "guest":
+            result = create_bookmark(
+                session_id=session_id,
+                message_id=req.message_id,
+                guest_id=str(user_id),
+            )
+        else:
+            result = create_bookmark(
+                session_id=session_id,
+                message_id=req.message_id,
+                user_id=int(user_id),
+            )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    msg = result.get("message") or {}
+    message_id = msg.get("id") or req.message_id
+    return {
+        "bookmark_id": result.get("bookmark_id"),
+        "session_id": session_id,
+        "message_id": message_id,
+        "summary": _summary(msg.get("content") or ""),
+        "deep_link": _deep_link(session_id, message_id),
+        "created_at": result.get("created_at"),
+    }
+
+
+@app.get("/chat/bookmarks")
+def get_bookmarks(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user=Depends(get_current_user),
+):
+    user_id = user.get("user_id")
+    role = user.get("role")
+    if role == "guest":
+        rows = list_bookmarks(guest_id=str(user_id), limit=limit, offset=offset)
+    else:
+        rows = list_bookmarks(user_id=int(user_id), limit=limit, offset=offset)
+
+    results = [
+        {
+            "bookmark_id": r.get("bookmark_id"),
+            "session_id": r.get("session_id"),
+            "session_title": r.get("session_title"),
+            "message_id": r.get("message_id"),
+            "message_created_at": r.get("message_created_at"),
+            "bookmarked_at": r.get("bookmarked_at"),
+            "summary": _summary(r.get("content") or ""),
+            "deep_link": _deep_link(r.get("session_id"), r.get("message_id")),
+        }
+        for r in rows
+    ]
+    return {"results": results, "count": len(results)}
+
+
+@app.delete("/chat/bookmarks/{bookmark_id}")
+def remove_bookmark(bookmark_id: str, user=Depends(get_current_user)):
+    user_id = user.get("user_id")
+    role = user.get("role")
+    if role == "guest":
+        deleted = delete_bookmark(bookmark_id, guest_id=str(user_id))
+    else:
+        deleted = delete_bookmark(bookmark_id, user_id=int(user_id))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Bookmark not found")
+    return {"status": "deleted", "bookmark_id": bookmark_id}
 
 @app.delete("/chat/{session_id}")
 def delete_session(session_id: str):
@@ -208,6 +472,7 @@ def startup():
     init_metadata_table()
     init_event_tables()
     init_extended_schema()
+    init_user_table()
     init_diagram_index()               # EPIC-04: diagram index table
     ensure_collection()
     ensure_bucket(MINIO_BUCKET)
@@ -501,18 +766,22 @@ def process_minio_event(payload):
             write_dead_letter(event_id, bucket, object_key, etag, last_err, payload)
             startup_logger.error("Dead-lettered MinIO event", extra={"event_id": event_id})
 
-
-@app.post("/query")
-def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return full response when true")):
-    full = rag_answer(req.query, req.query)
+@app.post("/query/{session_id}")
+def query_rag(
+    session_id: str,
+    req: QueryRequest,
+    user=Depends(get_current_user),
+    debug: bool = Query(False, description="Return full response when true")
+):
+    full = rag_answer_with_memory(req.query, session_id)
 
     n8n_payload = {
         "name_of_technician": "Anubhav Dhage",
         "technician_id": "TC001",
         "task_id": "TASK1",
-        "scession_id": "xyz",
-        "task_name": "handelling sf6 gas",
-        "task_description": "this task contain handeling the sf6 gas and the corresponding equipment by going to the location",
+        "session_id": session_id,
+        "task_name": "handling sf6 gas",
+        "task_description": "this task contains handling the sf6 gas and the corresponding equipment by going to the location",
         "location": "pune",
 
         "query": req.query,
@@ -531,10 +800,31 @@ def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return 
 
     n8n_response = send_to_n8n(n8n_payload)
 
+    # Auto-title new chats (only if still default)
+    try:
+        ident = _safe_user_id(user)
+        title = _auto_title(req.query, full.get("answer", ""))
+        if ident["role"] == "guest" or ident["user_id"] is None:
+            update_chat_title(
+                session_id=session_id,
+                title=title,
+                guest_id=ident["guest_id"],
+                only_if_default=True,
+            )
+        else:
+            update_chat_title(
+                session_id=session_id,
+                title=title,
+                user_id=ident["user_id"],
+                only_if_default=True,
+            )
+    except Exception:
+        logger.exception("Failed to auto-title chat session", extra={"session_id": session_id})
+
     if debug:
         return full
 
-    meta = full.get("metadata") or {}
+    timing = full.get("timing") or {}
     return {
         "answer": full.get("answer"),
         "confidence_score": full.get("confidence_score"),
@@ -542,13 +832,19 @@ def query_rag(req: QueryRequest, debug: bool = Query(False, description="Return 
         "confidence_reason": full.get("confidence_reason"),
         "citations": (full.get("citations") or [])[:3],
         "highlighted_pdf_url": full.get("highlighted_pdf_url"),
-        "time_taken_seconds": meta.get("duration_seconds"),
+        "time_taken_seconds": timing.get("total_s"),
         "n8n_response": n8n_response,
     }
 
 
+def require_admin(user=Depends(get_current_user)):
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
 @app.get("/admin/get_documents")
-def list_documents():
+def list_documents(user=Depends(require_admin)):
     """
     Returns a list of files currently in MinIO.
     """
@@ -586,7 +882,7 @@ def list_documents():
 
 
 @app.post("/admin/upload")
-async def upload_documents(files: List[UploadFile] = File(...)):
+async def upload_documents(files: List[UploadFile] = File(...), user=Depends(require_admin)):
     """
     Direct upload from UI to MinIO.
     Synchronously triggers process_minio_event so the file is indexed before returning.
@@ -692,7 +988,7 @@ def admin_clear_diagram_index():
 
 
 @app.post("/admin/reindex")
-def admin_reindex(prefix: Optional[str] = None, limit: Optional[int] = None):
+def admin_reindex(prefix: Optional[str] = None, limit: Optional[int] = None, user=Depends(require_admin)):
     bucket = MINIO_BUCKET
 
     try:
@@ -746,6 +1042,7 @@ def admin_delete_document(
     document_name: str = Query(..., description="FULL MinIO object_key stored in chunk_metadata.document_name"),
     delete_from_minio: bool = Query(True, description="Also delete the original object from MinIO"),
     bucket: str = Query(None, description="MinIO bucket (defaults to MINIO_BUCKET)"),
+    user=Depends(require_admin)
 ):
     """
     CASCADE DELETE a document across all tables:
@@ -796,6 +1093,7 @@ def admin_delete_document(
 def admin_update_document(
     object_key: str = Query(..., description="MinIO object key to re-ingest"),
     bucket: str = Query(None, description="MinIO bucket (defaults to MINIO_BUCKET)"),
+    user=Depends(require_admin)
 ):
     bucket = bucket or MINIO_BUCKET
     document_name = object_key
@@ -832,7 +1130,7 @@ def admin_update_document(
 
 
 @app.get("/admin/self-check")
-def self_check():
+def self_check(user=Depends(require_admin)):
     checks = {}
 
     # MinIO

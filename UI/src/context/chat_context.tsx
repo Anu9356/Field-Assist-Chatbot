@@ -1,12 +1,17 @@
 import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
 import { api } from '../services/api'; 
-import type { Message, ChatSession, Citation } from '../types';
+import type { Message, ChatSession, Citation, Bookmark, SearchResult } from '../types';
 import { Toast, type ToastType } from '../components/ui/toast/toast';
 
 interface ChatContextType {
   sessions: ChatSession[];
   current_session_id: string | null;
   messages: Message[];
+  bookmarks: Bookmark[];
+  search_results: SearchResult[];
+  is_searching: boolean;
+  pending_scroll_to: string | null;
+  highlighted_message_id: string | null;
   
   // Loading States
   is_thinking: boolean;
@@ -20,6 +25,17 @@ interface ChatContextType {
   cancel_request: () => void;
   submit_feedback: (msgId: string, rating: 'positive' | 'negative', reason?: string) => void;
   clear_chat: () => void;
+  delete_session: (id: string) => Promise<void>;
+  rename_session: (id: string, title: string) => Promise<void>;
+  search_history: (query?: string, startDate?: string, endDate?: string) => Promise<void>;
+  clear_search: () => void;
+  open_message: (sessionId: string, messageId: string) => void;
+  bookmark_message: (msg: Message) => Promise<void>;
+  unbookmark_message: (msg: Message) => Promise<void>;
+  refresh_bookmarks: () => Promise<void>;
+  clear_pending_scroll: () => void;
+  clear_highlight: () => void;
+  clear_all_bookmarks: () => Promise<void>;
   
   // Citations
   viewing_citation: Citation | null;
@@ -33,6 +49,11 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [current_session_id, setCurrentSessionId] = useState<string | null>(null);
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [search_results, setSearchResults] = useState<SearchResult[]>([]);
+  const [is_searching, setIsSearching] = useState(false);
+  const [pending_scroll_to, setPendingScrollTo] = useState<string | null>(null);
+  const [highlighted_message_id, setHighlightedMessageId] = useState<string | null>(null);
   
   // UI State
   const [is_thinking, setIsThinking] = useState(false);
@@ -55,6 +76,7 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
         } else {
           await create_new_session();
         }
+        await refresh_bookmarks();
       } catch (err) {
         console.error("Failed to load history", err);
         await create_new_session();
@@ -147,6 +169,32 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
       // 4. Success
       setMessages(prev => [...prev, response.message]);
       setLoadingProgress(100);
+
+      // Reconcile server message id for bookmarking/deep links
+      try {
+        const serverMessages = await api.getSessionMessages(activeSessionId);
+        const latestAssistant = [...serverMessages].reverse().find(m => m.role === 'ai');
+        if (latestAssistant && latestAssistant.content === response.message.content) {
+          setMessages(prev => {
+            const idx = [...prev].reverse().findIndex(m => m.role === 'ai' && m.content === response.message.content && !m.server_id);
+            if (idx === -1) return prev;
+            const realIdx = prev.length - 1 - idx;
+            const updated = [...prev];
+            updated[realIdx] = { ...updated[realIdx], server_id: latestAssistant.server_id ?? latestAssistant.id };
+            return updated;
+          });
+        }
+      } catch (e) {
+        console.warn("Failed to reconcile server message IDs", e);
+      }
+
+      // Refresh sessions to get auto-generated titles
+      try {
+        const updatedSessions = await api.getSessions();
+        setSessions(updatedSessions);
+      } catch (e) {
+        console.warn("Failed to refresh sessions", e);
+      }
       
       // Optional: Refresh session list to update title if backend generates one
       // const updatedSessions = await api.getSessions();
@@ -191,11 +239,139 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
     setMessages([]);
   };
 
+  const delete_session = async (id: string) => {
+    try {
+      await api.deleteSession(id);
+      setSessions(prev => {
+        const remaining = prev.filter(s => s.id !== id);
+        if (current_session_id === id) {
+          if (remaining.length > 0) setCurrentSessionId(remaining[0].id);
+          else create_new_session();
+        }
+        return remaining;
+      });
+      setToast({ msg: "Chat deleted", type: 'success' });
+    } catch (err) {
+      console.error(err);
+      const msg = err instanceof Error ? err.message : "Failed to delete chat";
+      setToast({ msg, type: 'error' });
+    }
+  };
+
+  const rename_session = async (id: string, title: string) => {
+    try {
+      const updated = await api.updateSessionTitle(id, title);
+      setSessions(prev => prev.map(s => s.id === id ? { ...s, title: updated.title } : s));
+      setToast({ msg: "Chat renamed", type: 'success' });
+    } catch (err) {
+      console.error(err);
+      const msg = err instanceof Error ? err.message : "Failed to rename chat";
+      setToast({ msg, type: 'error' });
+    }
+  };
+
+  const refresh_bookmarks = async () => {
+    try {
+      const res = await api.listBookmarks();
+      setBookmarks(res.results || []);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    setMessages(prev => prev.map(m => {
+      const serverId = m.server_id ?? m.id;
+      const bm = bookmarks.find(b => b.message_id === serverId);
+      if (!bm) return { ...m, bookmarked: false, bookmark_id: undefined };
+      return { ...m, bookmarked: true, bookmark_id: bm.bookmark_id };
+    }));
+  }, [bookmarks]);
+
+  const bookmark_message = async (msg: Message) => {
+    if (!current_session_id) return;
+    const serverId = msg.server_id ?? msg.id;
+    if (!msg.server_id) {
+      setToast({ msg: "Bookmarking is ready after the message syncs.", type: 'info' });
+      return;
+    }
+    try {
+      const res = await api.createBookmark(current_session_id, serverId);
+      setMessages(prev => prev.map(m => m.id === msg.id ? { ...m, bookmarked: true, bookmark_id: res.bookmark_id } : m));
+      await refresh_bookmarks();
+      setToast({ msg: "Bookmark saved", type: 'success' });
+    } catch (err) {
+      console.error(err);
+      setToast({ msg: "Failed to bookmark", type: 'error' });
+    }
+  };
+
+  const unbookmark_message = async (msg: Message) => {
+    if (!msg.bookmark_id) return;
+    try {
+      await api.deleteBookmark(msg.bookmark_id);
+      setMessages(prev => prev.map(m => m.id === msg.id ? { ...m, bookmarked: false, bookmark_id: undefined } : m));
+      await refresh_bookmarks();
+      setToast({ msg: "Bookmark removed", type: 'success' });
+    } catch (err) {
+      console.error(err);
+      setToast({ msg: "Failed to remove bookmark", type: 'error' });
+    }
+  };
+
+  const clear_all_bookmarks = async () => {
+    if (!bookmarks.length) return;
+    try {
+      const toDelete = [...bookmarks];
+      for (const bm of toDelete) {
+        await api.deleteBookmark(bm.bookmark_id);
+      }
+      await refresh_bookmarks();
+      setToast({ msg: "All bookmarks cleared", type: 'success' });
+    } catch (err) {
+      console.error(err);
+      setToast({ msg: "Failed to clear bookmarks", type: 'error' });
+    }
+  };
+
+  const search_history = async (query?: string, startDate?: string, endDate?: string) => {
+    setIsSearching(true);
+    try {
+      const res = await api.searchHistory({ query, startDate, endDate });
+      setSearchResults(res.results || []);
+    } catch (err) {
+      console.error(err);
+      setToast({ msg: "Search failed", type: 'error' });
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const clear_search = () => {
+    setSearchResults([]);
+  };
+
+  const open_message = (sessionId: string, messageId: string) => {
+    setPendingScrollTo(messageId);
+    setHighlightedMessageId(messageId);
+    if (current_session_id !== sessionId) {
+      setCurrentSessionId(sessionId);
+    }
+  };
+
+  const clear_pending_scroll = () => setPendingScrollTo(null);
+  const clear_highlight = () => setHighlightedMessageId(null);
+
   return (
     <ChatContext.Provider value={{ 
       sessions, 
       current_session_id, 
       messages, 
+      bookmarks,
+      search_results,
+      is_searching,
+      pending_scroll_to,
+      highlighted_message_id,
       
       // Loading State
       is_thinking, 
@@ -209,6 +385,17 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
       cancel_request,
       submit_feedback, 
       clear_chat, 
+      delete_session,
+      rename_session,
+      search_history,
+      clear_search,
+      open_message,
+      bookmark_message,
+      unbookmark_message,
+      refresh_bookmarks,
+      clear_pending_scroll,
+      clear_highlight,
+      clear_all_bookmarks,
       
       // Citation State
       viewing_citation, 

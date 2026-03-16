@@ -16,7 +16,8 @@ import styles from './message_bubble.module.css';
 
 import { 
   Volume2, StopCircle, Clipboard, Check, AlertTriangle, 
-  ChevronDown, ChevronRight, BookOpen, ThumbsUp, ThumbsDown, Activity
+  ChevronDown, ChevronRight, BookOpen, ThumbsUp, ThumbsDown, Activity,
+  Bookmark as BookmarkIcon, BookmarkCheck
 } from 'lucide-react';
 
 interface MessageBubbleProps {
@@ -26,7 +27,7 @@ interface MessageBubbleProps {
 export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   const is_user = message.role === 'user';
   const { speak, cancel, is_speaking, activeMessageId } = use_voice();
-  const { set_viewing_citation, submit_feedback } = use_chat();
+  const { set_viewing_citation, submit_feedback, bookmark_message, unbookmark_message, highlighted_message_id } = use_chat();
   const [copied, setCopied] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [analysisOpen, setAnalysisOpen] = useState(false);
@@ -49,8 +50,20 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   
   const is_low_confidence = message.confidence_score !== undefined && message.confidence_score < 0.7;
 
+  const handleBookmark = () => {
+    if (message.bookmarked) unbookmark_message(message);
+    else bookmark_message(message);
+  };
+
   return (
-    <div className={clsx(styles.container, is_user ? styles.justifyEnd : styles.justifyStart)}>
+    <div
+      id={`message-${message.server_id ?? message.id}`}
+      className={clsx(
+        styles.container,
+        is_user ? styles.justifyEnd : styles.justifyStart,
+        highlighted_message_id && (highlighted_message_id === (message.server_id ?? message.id)) && styles.highlight
+      )}
+    >
       
       {!is_user && (
         <div className={clsx(
@@ -184,6 +197,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
               </div>
 
               <div className={styles.actionGroup}>
+                <button
+                  onClick={handleBookmark}
+                  className={clsx(
+                    styles.iconBtn,
+                    message.bookmarked
+                      ? "text-blue-600 bg-blue-50 dark:bg-blue-900/20"
+                      : "text-gray-400 dark:text-gray-500 hover:text-blue-600"
+                  )}
+                  title={message.bookmarked ? "Remove bookmark" : "Bookmark this answer"}
+                >
+                  {message.bookmarked ? <BookmarkCheck size={14} /> : <BookmarkIcon size={14} />}
+                </button>
                 <button onClick={handlePositive} className={clsx(styles.iconBtn, message.feedback === 'positive' ? "text-green-600 bg-green-50 dark:bg-green-900/20" : "text-gray-400 dark:text-gray-500 hover:text-green-600")}>
                   <ThumbsUp size={14} />
                 </button>
@@ -245,7 +270,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
             >
               <div className="flex items-center gap-2">
                 <Activity size={14} className="text-purple-500" />
-                <span className="font-medium text-xs uppercase tracking-wider">Analysis Done in Backend</span>
+                <span className="font-medium text-xs uppercase tracking-wider">Agent Task Assessment</span>
               </div>
               {analysisOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             </button>

@@ -37,6 +37,7 @@ export interface Conflict {
 
 export interface Message {
   id: string;
+  server_id?: string;
   role: 'user' | 'ai';
   content: string;
   timestamp: string; // APIs usually return strings (ISO format)
@@ -47,6 +48,8 @@ export interface Message {
   is_error?: boolean;
   feedback?: 'positive' | 'negative' | null;
   analysis?: string;
+  bookmarked?: boolean;
+  bookmark_id?: string;
   visual?: VisualResponse | null; // EPIC-04: diagram retrieval
 }
 
@@ -54,6 +57,28 @@ export interface ChatSession {
   id: string;
   title: string;
   created_at: string; // ISO String
+}
+
+export interface Bookmark {
+  bookmark_id: string;
+  session_id: string;
+  session_title?: string;
+  message_id: string;
+  message_created_at?: string;
+  bookmarked_at?: string;
+  summary: string;
+  deep_link: string;
+}
+
+export interface SearchResult {
+  message_id: string;
+  session_id: string;
+  session_title?: string;
+  role: 'user' | 'ai';
+  content: string;
+  created_at: string;
+  summary: string;
+  deep_link: string;
 }
 
 export interface Document {

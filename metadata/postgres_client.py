@@ -46,8 +46,29 @@ from .chat import (
     insert_chat_message,
     get_last_messages,
     get_full_chat_history,
-    list_active_sessions
+    list_active_sessions,
+    list_user_sessions,
+    list_guest_sessions,
+    delete_chat_session,
+    search_chat_messages,
+    update_chat_title,
 )
+
+# Re-export from bookmarks
+from .bookmarks import (
+    create_bookmark,
+    list_bookmarks,
+    delete_bookmark,
+)
+
+# Re-export from users
+from .users import (
+    init_user_table,
+    create_user,
+    get_user_by_email,
+    get_user_by_id
+)
+
 
 # Re-export from diagram_store (EPIC-04)
 from .diagram_store import (

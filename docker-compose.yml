@@ -34,6 +34,7 @@ services:
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: miniopass
+      MINIO_API_CORS_ALLOW_ORIGIN: "*"
       MINIO_NOTIFY_WEBHOOK_ENABLE_ingest: "on"
       MINIO_NOTIFY_WEBHOOK_ENDPOINT_ingest: "http://fastapi:8000/ingest/minio-event"
       MINIO_NOTIFY_WEBHOOK_AUTH_TOKEN_ingest: "minio-secret"
@@ -59,6 +60,7 @@ services:
       set -e;
       mc alias set local http://minio:9000 minioadmin miniopass;
       mc mb --ignore-existing local/equipments-manuals;
+      mc anonymous set download local/equipments-manuals;
       mc event remove --force local/equipments-manuals || true;
       mc event add local/equipments-manuals arn:minio:sqs::ingest:webhook
         --event s3:ObjectCreated:Put

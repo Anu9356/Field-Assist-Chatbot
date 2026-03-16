@@ -109,6 +109,14 @@ def init_extended_schema():
     """
     ddl_chat_sessions_context = """
 ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
+    DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='chat_sessions' AND column_name='user_id') THEN
+            ALTER TABLE chat_sessions ADD COLUMN user_id INTEGER;
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='chat_sessions' AND column_name='guest_id') THEN
+            ALTER TABLE chat_sessions ADD COLUMN guest_id TEXT;
+        END IF;
+    END$$;
 """
     ddl_chat_messages = """
     CREATE TABLE IF NOT EXISTS chat_messages (
@@ -119,9 +127,23 @@ ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
     """
+    ddl_bookmarks = """
+    CREATE TABLE IF NOT EXISTS bookmarks (
+        id UUID PRIMARY KEY,
+        session_id UUID REFERENCES chat_sessions(id) ON DELETE CASCADE,
+        message_id UUID REFERENCES chat_messages(id) ON DELETE CASCADE,
+        user_id INTEGER,
+        guest_id TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    """
     ddl_chat_indexes = """
     CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id);
+    CREATE INDEX IF NOT EXISTS idx_chat_messages_content_fts ON chat_messages USING GIN (to_tsvector('english', content));
+    CREATE INDEX IF NOT EXISTS idx_bookmarks_user ON bookmarks(user_id);
+    CREATE INDEX IF NOT EXISTS idx_bookmarks_guest ON bookmarks(guest_id);
+    CREATE INDEX IF NOT EXISTS idx_bookmarks_session ON bookmarks(session_id);
     CREATE INDEX IF NOT EXISTS idx_chat_sessions_user
     ON chat_sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_chat_messages_session_time
@@ -137,6 +159,7 @@ ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
             cur.execute(ddl_document_relationships)
             cur.execute(ddl_chat_sessions)
             cur.execute(ddl_chat_messages)
+            cur.execute(ddl_bookmarks)
             cur.execute(ddl_chat_indexes)
             cur.execute(ddl_chat_sessions_context)
     logger.info("extended document schema ensured")
