@@ -57,21 +57,6 @@ def list_active_sessions(user_id: str = None):
             cur.execute(q, params)
             return cur.fetchall() or []
 
-def create_chat_session(title="New Chat", user_id=None, guest_id=None):
-    session_id = str(uuid.uuid4())
-    expires_at = datetime.utcnow() + timedelta(days=7)
-
-    q = """
-    INSERT INTO chat_sessions (id, title, user_id, guest_id, expires_at)
-    VALUES (%s, %s, %s, %s, %s);
-    """
-
-    with _conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(q, (session_id, title, user_id, guest_id, expires_at))
-
-    return session_id
-
 def list_user_sessions(user_id: str):
     q = """
     SELECT id, title, updated_at
@@ -275,14 +260,3 @@ def get_session_context(session_id: str) -> dict:
                 "messages":   messages,
             }
         
-def delete_chat_session(session_id: str) -> bool:
-    """
-    Deletes a session and all its messages by session_id.
-    Returns True if session was found and deleted, False if not found.
-    CASCADE on chat_messages ensures messages are deleted automatically.
-    """
-    q = "DELETE FROM chat_sessions WHERE id = %s;"
-    with _conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(q, (session_id,))
-            return cur.rowcount > 0 
