@@ -4,15 +4,25 @@ import os
 import re
 import time
 from typing import Dict, Any, List, Optional, Tuple
+from rag.memory_manager import MemoryManager
+from rag.memory_manager import MemoryManager
 
 from api.logger import get_logger
 
 # LLM
 from llm.grok_client import ask_grok, ask_grok_json
 
+from llm.groq_langchain_adapter import GroqLangChainAdapter
+
+memory_llm = GroqLangChainAdapter()
+memory_manager = MemoryManager(memory_llm)
+
 # Retrieval + reranker
 from retrieval.retriever import hybrid_retrieve
 from retrieval.reranker import rerank
+
+# ST-4.1.4 – Visual / diagram retrieval (EPIC-04)
+from retrieval.visual_retriever import retrieve_visual_content
 
 # Conflict system
 from rag.conflict_detector import ConflictDetector, DocumentChunk
@@ -36,14 +46,17 @@ from rag.query_intent import (
     INTENT_PURPOSE_COMMISSION,
     INTENT_CLASSIFICATION_APPROVAL,
     INTENT_MAINTENANCE_STATUS,
+    INTENT_VISUAL,           # ST-4.1.1
 )
 
 # Metadata / storage
 from metadata.postgres_client import (
     fetch_metadata_by_hashes,
     fetch_related_document_ids,
-    insert_chat_message,
-    get_last_messages,
+)
+
+from metadata.chat import (
+    insert_chat_message
 )
 
 from rag.citation_formatter import format_citations_frontend
@@ -61,7 +74,7 @@ from config import (
 logger = get_logger("rag.chain")
 
 DEFAULT_RETRIEVAL_K = 40
-DEFAULT_CONTEXT_MAX_CHARS = 6000
+DEFAULT_CONTEXT_MAX_CHARS = 3000
 DEFAULT_NO_RESULTS_MESSAGE = "Insufficient information in the available documents."
 
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -98,6 +111,9 @@ def _is_conversational_query(query: str) -> bool:
         "current", "specification", "manual", "procedure", "ppe",
         "hazard", "loto", "sf6", "maintenance", "service",
         "what is", "how to", "where is", "when is",
+        # ST-4.1.1  Visual keywords should never be treated as conversational
+        "diagram", "schematic", "wiring", "hydraulic", "installation",
+        "mounting", "parts breakdown", "exploded view", "piping", "drawing",
     ]
     for kw in technical_keywords:
         if kw in q:
@@ -142,18 +158,15 @@ def _has_any_citations(answer: str) -> bool:
 
 
 def _strip_citation_markers(text: str) -> str:
-    """Remove all [N] markers — for detection only."""
     t = re.sub(r"\s*\[\d+\]", "", text or "")
     t = re.sub(r"\s*\[N\]", "", t)
     return t.strip()
 
 
 def _is_no_results_answer(answer: str) -> bool:
-    """Return True if answer is the no-results message even with [N] appended."""
     clean = _strip_citation_markers(answer or "").strip().rstrip(".")
     target = DEFAULT_NO_RESULTS_MESSAGE.rstrip(".")
     return clean.startswith(target[:30])
-
 
 
 def _remove_contradictory_insufficiency(answer: str) -> str:
@@ -189,7 +202,8 @@ def _remove_non_cited_sentences(answer: str) -> str:
         if re.search(r"\[\d+\]", stripped):
             kept_lines.append(line); uncited_lines.append(line)
         else:
-            uncited_lines.append(line)
+            # uncited_lines.append(line)
+             kept_lines.append(line) 
     def _collapse(lines):
         out = []; prev_blank = False
         for ln in lines:
@@ -261,20 +275,16 @@ def _build_context_with_refs(chunks: List[dict], max_chars: int):
 
 
 # ==================================================
-# Deterministic spec extraction (CRITICAL FIX)
+# Deterministic spec extraction
 # ==================================================
 
 _FAD_PATTERNS = [
-    re.compile(r"free\s*air\s*delivery.*?:\s*([0-9][0-9,.\s]*\s*(?:l\s*/\s*min|l/min|lpm).{0,40})", re.IGNORECASE),
-    re.compile(r"\bfad\b.*?:\s*([0-9][0-9,.\s]*\s*(?:l\s*/\s*min|l/min|lpm).{0,40})", re.IGNORECASE),
-    re.compile(r"([0-9][0-9,.\s]*\s*(?:l\s*/\s*min|l/min|lpm)\s*(?:at\s*)?[0-9.]+\s*bar)", re.IGNORECASE),
+    re.compile(r"free\s*air\s*delivery.*?:\s*([0-9][0-9,.\\s]*\s*(?:l\s*/\s*min|l/min|lpm).{0,40})", re.IGNORECASE),
+    re.compile(r"\bfad\b.*?:\s*([0-9][0-9,.\\s]*\s*(?:l\s*/\s*min|l/min|lpm).{0,40})", re.IGNORECASE),
+    re.compile(r"([0-9][0-9,.\\s]*\s*(?:l\s*/\s*min|l/min|lpm)\s*(?:at\s*)?[0-9.]+\s*bar)", re.IGNORECASE),
 ]
 
 def _extract_supported_fact_answer(query: str, top_chunks: List[Dict[str, Any]]) -> Optional[Tuple[str, List[str]]]:
-    """
-    If we can deterministically extract a spec/value from chunk text, do it.
-    Returns (answer_with_citation_refs, evidence_refs).
-    """
     q = (query or "").lower()
 
     if "free air delivery" in q or re.search(r"\bfad\b", q):
@@ -288,7 +298,6 @@ def _extract_supported_fact_answer(query: str, top_chunks: List[Dict[str, Any]])
                 m = pat.search(txt)
                 if m:
                     val = " ".join(m.group(1).split()).strip(" .;,-")
-                    # normalize common formatting
                     val = val.replace("l/min", "L/min").replace("Lpm", "LPM").replace("lpm", "LPM")
                     ans = f"The free air delivery (FAD) of the AC-5000X compressor is {val} [{i}]."
                     return ans, [f"[{i}]"]
@@ -297,7 +306,7 @@ def _extract_supported_fact_answer(query: str, top_chunks: List[Dict[str, Any]])
 
 
 # ==================================================
-# Conflict Detection (kept from your version)
+# Conflict Detection
 # ==================================================
 
 def _chunks_to_domain(chunks: List[dict]) -> List[DocumentChunk]:
@@ -403,7 +412,7 @@ def _calculate_confidence(answer: str, sources: List[Dict[str, Any]]) -> float:
 
 
 # ==================================================
-# LLM answer paths (kept)
+# LLM answer paths
 # ==================================================
 
 def _llm(prompt: str, temperature: float = 0.2, max_tokens: int = 450) -> str:
@@ -414,20 +423,14 @@ def _strict_answer(query: str, context: str) -> str:
     prompt = f"""
 You are a precise technical assistant. Answer using ONLY the numbered context passages below.
 
-STRICT RULES:
-1. Every sentence MUST end with a citation like [1] or [2] or [1][2].
-2. Plain prose only — no bullet points, no headers.
-3. If the context has absolutely no relevant information, reply EXACTLY:
-   {DEFAULT_NO_RESULTS_MESSAGE}
-4. If the answer is "none" or "not at that location", say so with a citation.
-
-EXAMPLE positive answer:
-Question: What is the status of EQ-006?
-Answer: EQ-006 (Conveyor Belt Motor) at Site B has a status of Overdue [1]. It was last inspected on 2024-07-20 [2].
-
-EXAMPLE negative answer:
-Question: Which equipment at Site A is overdue?
-Answer: No equipment at Site A is currently overdue [1]. EQ-006 at Site B is the only Overdue item [2].
+RULES:
+1. Cite every factual claim with [1], [2] etc.
+2. Give a COMPLETE and DETAILED answer — do not truncate or summarize.
+3. If multiple sources support the answer, cite all of them.
+4. Plain prose only — no bullet points or headers.
+5. NEVER mix "Insufficient information" with actual cited content.
+   - If you found relevant info → answer fully with all citations, then stop.
+   - If you found NOTHING relevant → reply EXACTLY: {DEFAULT_NO_RESULTS_MESSAGE}
 
 Context:
 {context}
@@ -437,7 +440,9 @@ Question:
 
 Answer:
 """.strip()
-    return _llm(prompt, temperature=0.1, max_tokens=400)
+    # FIX: was max_tokens=400 — increased to 800 to prevent truncation
+    return _llm(prompt, temperature=0.1, max_tokens=800)
+
 
 def _count_total_answer(query: str, context: str) -> str:
     prompt = f"""
@@ -469,6 +474,7 @@ def _empty_response(message: str) -> Dict[str, Any]:
         "sources": [],
         "citations": [],
         "conflicts": [],
+        "visual": None,
         "metadata": {
             "status": "no_results",
             "intent": "FACT",
@@ -500,6 +506,89 @@ def _build_memory_prefix(session_id: str, current_query: str) -> str:
 
 
 # ==================================================
+# ST-4.1.1  Visual response builder
+# ==================================================
+
+def _visual_rag_response(
+    query: str,
+    start_total: float,
+) -> Dict[str, Any]:
+    """
+    Route an INTENT_VISUAL query through the visual retrieval pipeline
+    (ST-4.1.4) and return a response shaped like the standard RAG response
+    so the frontend doesn't need to differentiate.
+
+    The extra `visual` key carries ST-4.1.5 viewer data (presigned URLs,
+    zoom/pan metadata) for the diagram viewer component.
+    """
+    visual_result = retrieve_visual_content(query)
+
+    answer_text = visual_result.get("answer_text") or DEFAULT_NO_RESULTS_MESSAGE
+
+    # Build frontend-compatible citations from diagram results
+    citations = []
+    for i, r in enumerate(visual_result.get("results") or [], start=1):
+        citations.append({
+            "index":          i,
+            "document_name":  r.get("doc_name"),
+            "page_number":    r.get("page_number"),
+            "section_title":  r.get("section_title"),
+            "object_key":     r.get("object_key"),
+            "bucket":         r.get("bucket"),
+            "presigned_url":  r.get("presigned_url"),
+            "diagram_types":  r.get("diagram_types") or [],
+            "equipment_tags": r.get("equipment_tags") or [],
+            "citation":       r.get("citation"),
+        })
+
+    has_results = bool(visual_result.get("results"))
+    confidence  = 0.85 if has_results else 0.10
+    label       = "HIGH" if has_results else "LOW"
+
+    # ST-4.1.5  Viewer payload – diagram viewer component reads `visual.results`
+    viewer_payload = {
+        "results": [
+            {
+                "doc_name":      r.get("doc_name"),
+                "page_number":   r.get("page_number"),
+                "presigned_url": r.get("presigned_url"),
+                "citation":      r.get("citation"),
+                "diagram_types": r.get("diagram_types") or [],
+                "equipment_tags": r.get("equipment_tags") or [],
+                "section_title": r.get("section_title"),
+                "download_url":  r.get("presigned_url"),
+                "open_new_tab":  r.get("presigned_url"),
+            }
+            for r in (visual_result.get("results") or [])
+        ],
+        "suggestions": visual_result.get("suggestions") or [],
+        "needs_clarification": visual_result.get("needs_clarification", False),
+        "clarification_question": visual_result.get("clarification_question"),
+    }
+
+    return {
+        "answer":           answer_text,
+        "confidence_score": confidence,
+        "confidence_label": label,
+        "confidence_reason": "Visual/diagram retrieval result." if has_results else "No matching diagram pages found.",
+        "evidence_refs":    [],
+        "sources":          citations,
+        "citations":        citations,
+        "conflicts":        [],
+        "visual":           viewer_payload,
+        "metadata": {
+            "status":           "success" if has_results else "no_results",
+            "intent":           INTENT_VISUAL,
+            "retrieved":        len(visual_result.get("results") or []),
+            "expanded":         0,
+            "reranked":         len(visual_result.get("results") or []),
+            "cited":            len(citations),
+            "duration_seconds": round(time.perf_counter() - start_total, 3),
+        },
+    }
+
+
+# ==================================================
 # MAIN RAG PIPELINE
 # ==================================================
 
@@ -509,9 +598,6 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
       - rag_answer(query)
       - rag_answer(query, raw_query)
       - rag_answer(query, raw_query, ...)  (ignored extra args)
-
-    This FIXES your current crash:
-      TypeError: rag_answer() takes 1 positional argument but 2 were given
     """
     start_total = time.perf_counter()
 
@@ -533,6 +619,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
             "sources": [],
             "citations": [],
             "conflicts": [],
+            "visual": None,
             "metadata": {
                 "status": "success",
                 "intent": "CONVERSATIONAL",
@@ -553,6 +640,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         "sources": [],
         "citations": [],
         "conflicts": [],
+        "visual": None,
         "metadata": {
             "status": "error",
             "intent": "",
@@ -571,6 +659,11 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         result["metadata"]["intent"] = intent
         logger.info("Query intent detected", extra={"query": q, "intent": intent, "reason": intent_result.reason})
 
+        # ── ST-4.1.1  Visual / diagram route ──────────────────────────────
+        if intent == INTENT_VISUAL:
+            return _visual_rag_response(q, start_total)
+        # ──────────────────────────────────────────────────────────────────
+
         # 1) retrieval
         is_tabular = intent in (INTENT_MAINTENANCE_STATUS, INTENT_COUNT_TOTAL, INTENT_EQUIPMENT_ID)
         max_per_doc = 30 if is_tabular else 10
@@ -580,25 +673,22 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         result["metadata"]["retrieved"] = len(candidates)
 
         # 2) rerank
-        gap_override = 100.0 if intent in (INTENT_COUNT_TOTAL, INTENT_MAINTENANCE_STATUS, INTENT_EQUIPMENT_ID) else None
         top_chunks = rerank(
-            query=q,
+            query=rq,
             chunks=candidates,
-            top_k=RERANKER_TOP_K if intent not in (INTENT_COUNT_TOTAL, INTENT_MAINTENANCE_STATUS, INTENT_EQUIPMENT_ID) else len(candidates),
+            top_k=RERANKER_TOP_K,   # ALWAYS limit
             min_score_threshold=RERANKER_MIN_SCORE,
             batch_size=RERANKER_BATCH_SIZE,
             return_scores=True,
-            gap_threshold_override=gap_override,
         )
         if not top_chunks:
             return _empty_response(DEFAULT_NO_RESULTS_MESSAGE)
 
-        # 3) deterministic extraction (BIG FIX for spec Qs like FAD)
+        # 3) deterministic extraction
         extracted = _extract_supported_fact_answer(q, top_chunks)
         if extracted:
             extracted_answer, evidence_refs = extracted
 
-            # citations for frontend
             content_hashes = [
                 ch.get("payload", {}).get("content_hash") or ch.get("content_hash")
                 for ch in top_chunks
@@ -621,6 +711,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
                 "sources": sources,
                 "citations": sources,
                 "conflicts": [],
+                "visual": None,
                 "metadata": {
                     "status": "success",
                     "intent": intent,
@@ -632,7 +723,15 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
                 },
             }
 
-        # 4) graph expansion (optional)
+        # 4) graph expansion — skipped for simple intents to avoid second rerank cost.
+        # Only expands for MAINTENANCE_STATUS, COUNT_TOTAL, EQUIPMENT_ID which
+        # genuinely benefit from cross-document context.
+        _SKIP_EXPANSION_INTENTS = {
+            INTENT_FACT, INTENT_PPE, INTENT_SAFETY_POLICY,
+            INTENT_STANDARDS, INTENT_ENV_HAZARDS,
+            INTENT_PURPOSE_COMMISSION, INTENT_CLASSIFICATION_APPROVAL,
+        }
+
         primary_doc_ids: set = {
             ch.get("payload", {}).get("document_id")
             for ch in top_chunks
@@ -640,7 +739,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         }
 
         related_chunks: List[Dict[str, Any]] = []
-        if primary_doc_ids:
+        if primary_doc_ids and intent not in _SKIP_EXPANSION_INTENTS:
             related_doc_ids = fetch_related_document_ids(list(primary_doc_ids))
             if related_doc_ids:
                 query_vector = embed_query(q)
@@ -669,11 +768,10 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
             top_chunks = rerank(
                 query=q,
                 chunks=list(uniq.values()),
-                top_k=RERANKER_TOP_K if intent not in (INTENT_COUNT_TOTAL, INTENT_MAINTENANCE_STATUS, INTENT_EQUIPMENT_ID) else len(uniq),
+                top_k=RERANKER_TOP_K,
                 min_score_threshold=RERANKER_MIN_SCORE,
                 batch_size=RERANKER_BATCH_SIZE,
                 return_scores=True,
-                gap_threshold_override=gap_override,
             )
 
         result["metadata"]["reranked"] = len(top_chunks)
@@ -702,7 +800,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         if intent == INTENT_COUNT_TOTAL:
             answer_raw = _count_total_answer(q, context)
         else:
-            answer_raw = _strict_answer(q, context)
+            answer_raw = _strict_answer(rq, context)
 
         answer_clean = _strip_urls(answer_raw or "").strip()
         answer_clean = re.sub(r'\s*\n\s*', ' ', answer_clean).strip()
@@ -714,7 +812,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
             answer_clean = DEFAULT_NO_RESULTS_MESSAGE
         elif _is_no_results_answer(answer_clean):
             answer_clean = DEFAULT_NO_RESULTS_MESSAGE
-        elif not _has_any_citations(answer_clean) and len(answer_clean.split()) < 8:
+        elif not answer_clean:
             answer_clean = DEFAULT_NO_RESULTS_MESSAGE
 
         heuristic_score = _calculate_confidence(answer_clean, sources)
@@ -737,6 +835,7 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
             "sources": sources,
             "citations": sources,
             "conflicts": conflicts,
+            "visual": None,
             "metadata": {
                 "status": "success",
                 "intent": intent,
@@ -758,13 +857,126 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         result["metadata"]["duration_seconds"] = round(time.perf_counter() - start_total, 3)
         return result
 
+def rewrite_query(history: str, query: str) -> str:
+    """
+    Rewrites a follow-up query into a standalone question
+    using previous conversation context.
+    """
+
+    if not history:
+        return query
+
+    prompt = f"""
+You are a search query rewriting assistant.
+
+Determine if the user's question depends on previous conversation context.
+
+RULES:
+
+1. If the question is COMPLETE and understandable by itself,
+   RETURN IT EXACTLY AS IS.
+
+2. Only rewrite the question if it clearly refers to previous context
+   (examples: "it", "that equipment", "its pressure", "what about it").
+
+3. The output must be a SHORT standalone search query (max 20 words).
+
+4. Never invent equipment names or details.
+
+Conversation history:
+{history}
+
+User question:
+{query}
+
+Standalone search query:
+"""
+
+    try:
+        rewritten = ask_grok(
+            prompt=prompt,
+            temperature=0.0,
+            max_tokens=40
+        )
+
+        if rewritten:
+            rewritten = rewritten.strip()
+
+            # enforce short retrieval query
+            if len(rewritten) > 200:
+                rewritten = rewritten[:200]
+
+            return rewritten
+
+
+
+    except Exception:
+        pass
+
+    return query
+
+def _memory_relevant(history: str, query: str) -> bool:
+    """
+    Determine if previous conversation is relevant to the current query.
+    """
+    if not history:
+        return False
+
+    prompt = f"""
+Determine if the user's new question depends on the previous conversation.
+
+Conversation:
+{history}
+
+New question:
+{query}
+
+Answer ONLY "YES" or "NO".
+"""
+
+    try:
+        resp = ask_grok(prompt=prompt, temperature=0.0, max_tokens=5)
+        return "YES" in (resp or "").upper()
+    except Exception:
+        return False
 
 def rag_answer_with_memory(query: str, session_id: str) -> Dict[str, Any]:
+
+    # 1. Build/restore memory from DB
+    memory_manager.build_memory(session_id)
+
+    # 2. Get PREVIOUS history BEFORE adding current query
+    #    Critical: _memory_relevant must compare query against
+    #    past context only, not against itself
+    history = memory_manager.get_memory_context(session_id)
+
+    # 3. Determine retrieval query BEFORE storing anything
+    use_memory = _memory_relevant(history, query)
+
+    if use_memory:
+        rewritten_query = rewrite_query(history, query)
+        retrieval_query = rewritten_query.strip()
+        # Safety check — if rewrite looks like it dropped important terms, use original
+        # e.g. original has EQ-001 but rewrite doesn't → use original
+        original_tokens = set(re.findall(r'\b[A-Z]{2,3}-\d{3,6}\b', query, re.IGNORECASE))
+        rewritten_tokens = set(re.findall(r'\b[A-Z]{2,3}-\d{3,6}\b', retrieval_query, re.IGNORECASE))
+        if original_tokens and not original_tokens.issubset(rewritten_tokens):
+            retrieval_query = query  # rewrite dropped equipment IDs — use original
+            logger.info(f"Rewrite dropped equipment IDs, using original query")
+    else:
+        retrieval_query = query
+
+    # 4. NOW store user message in DB + RAM
     insert_chat_message(session_id, "user", query)
-    enhanced = _build_memory_prefix(session_id, query)
+    memory_manager.update_memory(session_id, "user", query)
 
-    # IMPORTANT: call rag_answer with raw_query
-    result = rag_answer(enhanced, query)
+    # 5. Run RAG
+    result = rag_answer(retrieval_query, query)
 
-    insert_chat_message(session_id, "assistant", result.get("answer", ""))
+    answer = result.get("answer", "")
+
+    # 6. Store assistant response
+    insert_chat_message(session_id, "assistant", answer)
+    memory_manager.update_memory(session_id, "assistant", answer)
+
     return result

@@ -11,6 +11,7 @@ import { CodeBlock } from '../code_block/code_block';
 import { CitationInline } from '../citation_inline/citation_inline';
 import { FeedbackModal } from '../feedback_modal/feedback_modal';
 import { ClarificationChips } from '../clarification_chips/clarification_chips';
+import { DiagramViewer } from '../../../components/DiagramViewer';
 import styles from './message_bubble.module.css'; 
 
 import { 
@@ -31,6 +32,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [analysisOpen, setAnalysisOpen] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [diagramOpen, setDiagramOpen] = useState(false); // EPIC-04
 
   const isThisBubbleSpeaking = is_speaking && activeMessageId === message.id;
   const processed_content = message.content.replace(/\[(\d+)\]/g, '[$1](citation:$1)');
@@ -126,6 +128,36 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
         {!is_user && message.suggestions && (
           <div className={styles.clarification}>
             <ClarificationChips suggestions={message.suggestions} />
+          </div>
+        )}
+
+        {/* EPIC-04: Diagram viewer trigger */}
+        {!is_user && message.visual && !message.visual.needs_clarification && message.visual.results?.length > 0 && (
+          <>
+            <button
+              onClick={() => setDiagramOpen(true)}
+              className={clsx(
+                styles.iconBtn,
+                "mt-3 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 border border-blue-200 dark:border-blue-700 rounded-lg px-3 py-1.5 text-sm font-medium"
+              )}
+            >
+              🗂️ View Diagram ({message.visual.results.length})
+            </button>
+
+            {diagramOpen && (
+              <DiagramViewer
+                visual={message.visual}
+                onClose={() => setDiagramOpen(false)}
+              />
+            )}
+          </>
+        )}
+
+        {/* EPIC-04: Clarification prompt when no equipment ID was found */}
+        {!is_user && message.visual?.needs_clarification && (
+          <div className="mt-3 flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg p-3">
+            <span>❓</span>
+            <span>{message.visual.clarification_question}</span>
           </div>
         )}
 

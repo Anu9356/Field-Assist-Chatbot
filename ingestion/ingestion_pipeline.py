@@ -1,6 +1,7 @@
 # ingestion/ingestion_pipeline.py
 import hashlib
 import os
+import re
 from typing import Dict, Any, List
 
 from api.logger import get_logger
@@ -15,11 +16,24 @@ from metadata.postgres_client import (
     insert_document,
     upsert_chunk_metadata,
 )
+from metadata.diagram_store import (
+    upsert_diagram_page,
+    detect_diagram_types_from_text,
+    extract_equipment_tags_from_text,
+)
 from rag.section_title import get_section
 from vectorstore.qdrant_client import store_vectors
 from config import VECTOR_VERSION, CHUNK_MAX_WORDS
 
 logger = get_logger("ingestion.pipeline")
+
+# ──────────────────────────────────────────────────────────────
+# ST-4.1.3  Diagram-page detection threshold
+# A page is considered a "diagram page" when it has images OR its text
+# contains diagram-type keywords detected by diagram_store helpers.
+# ──────────────────────────────────────────────────────────────
+_DIAGRAM_MIN_IMAGE_COUNT = 1  # pages with ≥1 image are candidate diagram pages
+_DIAGRAM_MIN_TEXT_TYPES  = 1  # at least 1 diagram-type keyword in text
 
 
 def _hash_text(text: str) -> str:
@@ -33,6 +47,64 @@ def _doc_id(bucket: str, object_key: str, etag: str) -> str:
 
 def _is_real_section(section: str) -> bool:
     return bool(section) and section != "Unknown Section"
+
+
+# Documents whose names indicate they are Safety Manuals, Procedures,
+# or Work Orders — these should only index as diagram pages if they
+# have ACTUAL embedded images (not just keyword text mentions).
+_TEXT_ONLY_DOC_PATTERNS = re.compile(
+    r"(safety.?manual|procedure|work.?order|WO[-_]|SAF[-_]|PROC[-_])",
+    re.IGNORECASE,
+)
+
+def _is_diagram_page(page: Dict[str, Any], text: str, document_name: str = "") -> bool:
+    """
+    ST-4.1.3 – Decide whether this PDF page should be indexed as a diagram page.
+
+    Rules:
+    - Safety Manuals, Procedures, Work Orders → NEVER indexed (text mentions "wiring"
+      but contains no actual diagram images).
+    - Equipment Manuals → indexed if page has images OR explicit diagram keywords.
+    """
+    # Block safety/procedure/WO docs entirely — they have no diagrams
+    doc_lower = (document_name or "").lower()
+    is_non_diagram_doc = (
+        "safety" in doc_lower or
+        "procedure" in doc_lower or
+        "work-order" in doc_lower or
+        "work_order" in doc_lower or
+        doc_lower.startswith("wo-") or
+        doc_lower.startswith("saf-") or
+        doc_lower.startswith("proc-")
+    )
+    if is_non_diagram_doc:
+        return False
+
+    has_images = bool(page.get("has_images")) or int(page.get("image_count", 0)) >= _DIAGRAM_MIN_IMAGE_COUNT
+    dtypes = detect_diagram_types_from_text(text)
+
+    # Skip TOC / cover / index pages — they list figure names but aren't diagrams themselves.
+    # Detected by: page number is 1 AND contains "figure" + "contents" or numbered figure list.
+    page_no = int(page.get("page_number") or page.get("page") or 0)
+    text_lower = (text or "").lower()
+    _TOC_PATTERNS = re.compile(
+        r"(table of contents|list of figures|contents:|figure\s+\d+\s*[—\-].*figure\s+\d+)",
+        re.IGNORECASE | re.DOTALL,
+    )
+    _FIGURE_LIST = re.compile(r"figure\s+\d+\s*[—\-]", re.IGNORECASE)
+    is_toc_page = (
+        page_no <= 1 and
+        len(_FIGURE_LIST.findall(text)) >= 3  # 3+ "Figure N —" entries = it's a TOC
+    )
+    if is_toc_page:
+        return False
+
+    # Equipment manual: image + any keyword, OR explicit diagram keyword even without image
+    if has_images and len(dtypes) >= _DIAGRAM_MIN_TEXT_TYPES:
+        return True
+    if not has_images and len(dtypes) >= _DIAGRAM_MIN_TEXT_TYPES:
+        return True
+    return False
 
 
 def ingest_document(file_path: str, metadata: Dict[str, Any]):
@@ -52,6 +124,7 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
     bucket = metadata.get("bucket") or ""
     object_key = metadata.get("object_key") or metadata.get("document") or ""
     etag = metadata.get("etag") or ""
+    document_name = metadata.get("document") or os.path.basename(object_key) or ""
 
     metadata["document_id"] = _doc_id(bucket, object_key, etag)
 
@@ -75,18 +148,13 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
         page_no = page.get("page")
         text = page.get("text") or ""
 
-        # For Excel sheets, use the sheet name directly as the section title.
-        # For all other formats, fall back to NLP-based section detection.
         source_type = page.get("source_type", "")
         sheet_name  = page.get("sheet_name", "")
-
         section_heading = page.get("section_heading", "")
 
         if source_type == "xlsx" and sheet_name:
-            # Each xlsx sheet becomes its own named section e.g. "Equipment Inventory"
             last_section_global = sheet_name
         elif section_heading:
-            # docx and txt loaders provide explicit section headings — use directly
             last_section_global = section_heading
         else:
             page_section = get_section(text)
@@ -95,24 +163,64 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
 
         current_section = last_section_global
 
-        # Loaders that produce logical sections (docx, txt) set section_heading.
-        # Keep each section as ONE chunk UNLESS it exceeds the embedding model's
-        # effective window (~150 words for all-MiniLM-L6-v2 at 256 tokens).
-        # Large sections (e.g. SECTION 2 Technical Specifications at 400 words)
-        # get truncated by the embedder, diluting signal for spec queries.
-        # Split them so every sub-chunk fits the window, but label all sub-chunks
-        # with the same section_heading so citations stay accurate.
-        _SECTION_SPLIT_THRESHOLD = 80  # words — above this, split is beneficial
+        # ── ST-4.1.3  Diagram page detection + indexing ──────────
+        # Only PDF pages and images — never xlsx/docx/txt (they can't render in DiagramViewer)
+        _obj_lower = object_key.lower()
+        _is_renderable = (
+            source_type in ("pdf_text", "pdf_ocr", "image") and
+            not _obj_lower.endswith((".xlsx", ".xls", ".docx", ".doc", ".txt", ".csv"))
+        ) or (
+            source_type == "" and _obj_lower.endswith((".pdf", ".png", ".jpg", ".jpeg"))
+        )
+        if _is_renderable:
+            logger.debug(
+                "Diagram page check",
+                extra={"doc": document_name, "page": page_no, "source_type": source_type,
+                       "has_images": page.get("has_images"), "image_count": page.get("image_count")},
+            )
+        if _is_renderable and _is_diagram_page(page, text, document_name):
+            dtypes = detect_diagram_types_from_text(text)
+            if not dtypes:
+                dtypes = ["general"]
+            etags = extract_equipment_tags_from_text(text)
+            try:
+                upsert_diagram_page(
+                    document_id   = metadata["document_id"],
+                    document_name = metadata.get("document"),
+                    bucket        = bucket,
+                    object_key    = object_key,
+                    page_number   = page_no,
+                    diagram_types = dtypes,
+                    equipment_tags= etags,
+                    section_title = current_section,
+                    has_images    = bool(page.get("has_images")),
+                    image_count   = int(page.get("image_count") or 0),
+                    content_hash  = None,   # updated below after chunk creation
+                )
+                logger.debug(
+                    "Diagram page indexed",
+                    extra={"page": page_no, "dtypes": dtypes, "etags": etags},
+                )
+            except Exception:
+                logger.exception("Diagram page indexing failed", extra={"page": page_no})
+        # ─────────────────────────────────────────────────────────
+
+        _SECTION_SPLIT_THRESHOLD = 80
         word_count = len(text.split()) if text else 0
 
         if section_heading and word_count <= _SECTION_SPLIT_THRESHOLD:
-            chunks = [text] if text.strip() else []   # small section: keep atomic
+            chunks = [text] if text.strip() else []
         elif section_heading and word_count > _SECTION_SPLIT_THRESHOLD:
-            chunks = split_document(text, max_words=_SECTION_SPLIT_THRESHOLD)  # split large section
+            chunks = split_document(text, max_words=_SECTION_SPLIT_THRESHOLD)
         else:
             chunks = split_document(text, max_words=CHUNK_MAX_WORDS)
 
         prev_chunk_text = ""
+
+        # Determine diagram metadata for this page to embed in chunk payloads
+        page_is_diagram = _is_diagram_page(page, text)
+        page_diagram_types = detect_diagram_types_from_text(text) if page_is_diagram else []
+        page_equipment_tags = extract_equipment_tags_from_text(text) if page_is_diagram else []
 
         for idx, chunk_text_value in enumerate(chunks):
             if not chunk_text_value or not chunk_text_value.strip():
@@ -136,39 +244,41 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
 
             chunk_payload_meta = {
                 **metadata,
-                "page_number": page_no,
-                "chunk_index": idx,
-                "section_title": section_title,
-                # Pass through loader-level type hints so retrieval / citation
-                # code can identify the document format without re-parsing the
-                # file extension from object_key every time.
-                "source_type": page.get("source_type", ""),
-                "sheet_name":  page.get("sheet_name", "") if page.get("source_type") == "xlsx" else "",
+                "page_number":    page_no,
+                "chunk_index":    idx,
+                "section_title":  section_title,
+                "source_type":    page.get("source_type", ""),
+                "sheet_name":     page.get("sheet_name", "") if page.get("source_type") == "xlsx" else "",
+                # ST-4.1.3  Diagram metadata embedded in every chunk payload
+                # so Qdrant semantic fallback in visual_retriever can filter on them.
+                "is_diagram_page":   page_is_diagram,
+                "diagram_types":     page_diagram_types,
+                "equipment_tags":    page_equipment_tags,
             }
 
             all_chunks.append(
                 {
-                    "text": chunk_text_value,
+                    "text":         chunk_text_value,
                     "content_hash": content_hash,
-                    "metadata": chunk_payload_meta,
+                    "metadata":     chunk_payload_meta,
                 }
             )
 
             metadata_rows.append(
                 {
-                    "content_hash": content_hash,
-                    "document_id": metadata.get("document_id"),
-                    "document_name": metadata.get("document"),
-                    "bucket": metadata.get("bucket"),
-                    "object_key": metadata.get("object_key"),
-                    "total_pages": metadata.get("total_pages"),
-                    "page_number": page_no,
+                    "content_hash":      content_hash,
+                    "document_id":       metadata.get("document_id"),
+                    "document_name":     metadata.get("document"),
+                    "bucket":            metadata.get("bucket"),
+                    "object_key":        metadata.get("object_key"),
+                    "total_pages":       metadata.get("total_pages"),
+                    "page_number":       page_no,
                     "chunk_length_chars": len(chunk_text_value),
-                    "domain": domain,
-                    "section_title": section_title,
-                    "vector_version": VECTOR_VERSION,
-                    "chunk_text": chunk_text_value,
-                    "source_type": page.get("source_type", ""),
+                    "domain":            domain,
+                    "section_title":     section_title,
+                    "vector_version":    VECTOR_VERSION,
+                    "chunk_text":        chunk_text_value,
+                    "source_type":       page.get("source_type", ""),
                 }
             )
 
@@ -215,20 +325,20 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
     logger.info(
         "Ingestion completed",
         extra={
-            "document": metadata.get("document"),
+            "document":    metadata.get("document"),
             "document_id": metadata.get("document_id"),
-            "chunks": len(all_chunks),
-            "domain": domain,
+            "chunks":      len(all_chunks),
+            "domain":      domain,
             "total_pages": total_pages,
         },
     )
 
     return {
-        "status": "ingested",
-        "document": metadata.get("document"),
+        "status":      "ingested",
+        "document":    metadata.get("document"),
         "document_id": metadata.get("document_id"),
-        "chunks": len(all_chunks),
-        "domain": domain,
+        "chunks":      len(all_chunks),
+        "domain":      domain,
         "total_pages": total_pages,
     }
 
@@ -245,10 +355,10 @@ def ingest(
     resolved_document_name = resolved_object_key
 
     metadata = {
-        "document": resolved_document_name,
-        "bucket": bucket,
-        "object_key": resolved_object_key,
-        "etag": etag,
+        "document":    resolved_document_name,
+        "bucket":      bucket,
+        "object_key":  resolved_object_key,
+        "etag":        etag,
         **extra_metadata,
     }
     return ingest_document(file_path, metadata)

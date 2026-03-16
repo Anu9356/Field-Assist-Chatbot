@@ -18,8 +18,6 @@ _WS_RE = re.compile(r"\s+")
 _TABLE_SEP_RE = re.compile(r"\s*\|\s*")
 
 
-
-
 def _render_pdf_page_to_png(pdf_path: str, page_number: int, dpi: int = 200) -> Optional[str]:
     """
     Uses pdftoppm inside container.
@@ -83,17 +81,14 @@ def _tables_to_text(tables: List[List[List[Any]]], max_rows: int = 80, max_cols:
         if not t:
             continue
 
-        # Limit size to protect context window & embeddings
         rows = t[:max_rows]
         rows = [r[:max_cols] if r else [] for r in rows]
 
-        # Normalize + compute col widths
         norm_rows: List[List[str]] = [[_normalize_cell(c) for c in (r or [])] for r in rows]
         max_len = max((len(r) for r in norm_rows), default=0)
         if max_len == 0:
             continue
 
-        # pad rows to same length
         for r in norm_rows:
             if len(r) < max_len:
                 r.extend([""] * (max_len - len(r)))
@@ -106,8 +101,7 @@ def _tables_to_text(tables: List[List[List[Any]]], max_rows: int = 80, max_cols:
         def fmt_row(r: List[str]) -> str:
             cells = []
             for ci, c in enumerate(r):
-                c2 = c[:200]  # prevent giant cell
-                # pad for readability
+                c2 = c[:200]
                 pad = " " * max(0, col_widths[ci] - len(c2))
                 cells.append(c2 + pad)
             return "| " + " | ".join(cells) + " |"
@@ -139,7 +133,6 @@ def _extract_text_and_tables(
     if extract_tables:
         try:
             settings = table_settings or {
-                # Reasonable defaults; works for many grid tables.
                 "vertical_strategy": "lines",
                 "horizontal_strategy": "lines",
                 "intersection_tolerance": 5,
@@ -177,10 +170,9 @@ def load_pdf(
     """
     Production rules:
     - Preserve tables by extracting them separately and appending them to text.
-    - OCR decision respects flags:
-        * OCR if no text OR text looks bad
-        * OCR if text is short AND (not ocr_only_if_images OR has_images)
-        * OCR if table extraction fails / no tables found (optional)
+    - OCR decision respects flags.
+    - ST-4.1.3: Each page dict now includes 'image_count' so the ingestion
+      pipeline can accurately identify diagram/schematic pages.
     """
     file_path = Path(path).resolve()
     pages: List[Dict[str, Any]] = []
@@ -191,7 +183,11 @@ def load_pdf(
 
         for i, page in enumerate(pdf.pages[:process_up_to]):
             page_num = i + 1
-            has_images = bool(getattr(page, "images", None))
+
+            # ST-4.1.3 – count images on the page for diagram detection
+            raw_images = getattr(page, "images", None) or []
+            image_count = len(raw_images)
+            has_images = image_count > 0
 
             page_text, tables_text, tables_found = _extract_text_and_tables(
                 page=page,
@@ -199,7 +195,6 @@ def load_pdf(
                 table_settings=table_settings,
             )
 
-            # Compose text while preserving table blocks
             combined_text = page_text
             if tables_text:
                 if combined_text:
@@ -209,23 +204,17 @@ def load_pdf(
 
             combined_text = (combined_text or "").strip()
 
-            # Decide OCR
-            # Decide OCR (PRODUCTION SAFE)
             should_ocr = False
             ocr_reason = ""
 
             if ocr_fallback:
-                # Case 1: Truly scanned page (no extractable text at all)
                 if not combined_text.strip():
                     should_ocr = True
                     ocr_reason = "no_text"
-
-                # Case 2: Image-based page with very little text
                 elif has_images and len(combined_text) < int(ocr_min_text_chars):
                     should_ocr = True
                     ocr_reason = "image_page_short_text"
 
-                
             final_text = combined_text
             source_type = "pdf_text"
 
@@ -240,15 +229,16 @@ def load_pdf(
                     logger.warning("OCR failed on page %d; continuing without OCR", page_num, exc_info=True)
 
             pages.append({
-                "page": page_num,
-                "text": (final_text or "").strip(),
-                "char_count": len((final_text or "").strip()),
-                "has_content": bool((final_text or "").strip()),
-                "source_type": source_type,
-                "has_images": has_images,
+                "page":         page_num,
+                "text":         (final_text or "").strip(),
+                "char_count":   len((final_text or "").strip()),
+                "has_content":  bool((final_text or "").strip()),
+                "source_type":  source_type,
+                "has_images":   has_images,
+                "image_count":  image_count,   # ST-4.1.3 – new field
                 "tables_found": tables_found,
-                "ocr_applied": bool(source_type == "pdf_ocr"),
-                "ocr_reason": ocr_reason if should_ocr else "",
+                "ocr_applied":  bool(source_type == "pdf_ocr"),
+                "ocr_reason":   ocr_reason if should_ocr else "",
             })
 
     return pages

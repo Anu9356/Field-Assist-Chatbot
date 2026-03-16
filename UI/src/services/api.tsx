@@ -114,9 +114,10 @@ class RealApiClient implements ApiService {
       content: data.answer,
       timestamp: new Date().toISOString(),
       confidence_score: data.confidence_score,
-      citations: (data.citations || []).map((c: any) => ({
-        id: c.id,
-        doc_name: c.doc_name,
+      // BUG FIX: Backend sends index/document_name/presigned_url — map correctly
+      citations: (data.citations || []).map((c: any, i: number) => ({
+        id: String(c.index ?? c.id ?? i),
+        doc_name: c.document_name ?? c.doc_name ?? 'Unknown',
         page_number: c.page_number,
         preview_text: c.preview_text || c.text,
         file_url: c.file_url || data.highlighted_pdf_url

@@ -1,5 +1,24 @@
 // --- Domain Entities ---
 
+// EPIC-04: Visual / Diagram retrieval types
+export interface VisualResult {
+  presigned_url: string;
+  download_url: string;
+  doc_name: string;
+  page_number: number;
+  diagram_types: string[];
+  equipment_tags: string[];
+  citation: string;
+  open_new_tab?: boolean;
+}
+
+export interface VisualResponse {
+  results: VisualResult[];
+  suggestions: VisualResult[];
+  needs_clarification: boolean;
+  clarification_question: string | null;
+}
+
 export interface Citation {
   id: string;
   doc_name: string;
@@ -31,6 +50,7 @@ export interface Message {
   analysis?: string;
   bookmarked?: boolean;
   bookmark_id?: string;
+  visual?: VisualResponse | null; // EPIC-04: diagram retrieval
 }
 
 export interface ChatSession {

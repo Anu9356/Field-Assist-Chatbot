@@ -50,8 +50,10 @@ def send_to_n8n(payload: dict):
 
         time.sleep(2 ** (attempt - 1))
 
-    # If all retries fail
-    raise HTTPException(
-        status_code=502,
-        detail=f"n8n webhook failed after retries: {last_error}"
+    # If all retries fail — return None so the caller can continue gracefully.
+    # n8n is optional analysis; it must never crash the main RAG response.
+    logger.warning(
+        "n8n webhook failed after all retries — continuing without n8n analysis",
+        extra={"last_error": last_error}
     )
+    return None

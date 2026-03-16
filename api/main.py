@@ -19,6 +19,12 @@ from api.logger import get_logger
 from config import MINIO_BUCKET
 
 from integration.n8n_client import send_to_n8n
+
+from rag.memory_manager import MemoryManager
+from llm.groq_langchain_adapter import GroqLangChainAdapter
+
+_memory_manager = MemoryManager(GroqLangChainAdapter())
+
 from fastapi import BackgroundTasks
 from ingestion.minio_client import (
     ensure_bucket,
@@ -53,6 +59,17 @@ from metadata.postgres_client import (
     create_bookmark,
     list_bookmarks,
     delete_bookmark,
+    init_diagram_index,               # EPIC-04: diagram index table
+)
+
+from metadata.chat import (
+    delete_chat_session,
+    
+)
+
+from metadata.chat import (
+    delete_chat_session,
+    
 )
 
 from vectorstore.qdrant_client import (
@@ -97,6 +114,10 @@ class BookmarkCreateRequest(BaseModel):
 class ChatTitleUpdateRequest(BaseModel):
     title: str
 
+class NewSessionRequest(BaseModel):
+    user_id: Optional[str] = None
+    title: Optional[str] = "New Chat"
+
 @app.post("/chat/new")
 def create_new_chat(title: Optional[str] = None, user=Depends(get_current_user)):
     user_id = user.get("user_id")
@@ -109,7 +130,8 @@ def create_new_chat(title: Optional[str] = None, user=Depends(get_current_user))
 
     return {
         "session_id": session_id,
-        "title": title or "New Chat"
+        "title":      title,
+        "user_id":    user_id,
     }
 
 # @app.post("/chat/{session_id}")
@@ -424,15 +446,97 @@ def startup():
     init_event_tables()
     init_extended_schema()
     init_user_table()
+    init_diagram_index()               # EPIC-04: diagram index table
     ensure_collection()
     ensure_bucket(MINIO_BUCKET)
     startup_logger.info("MinIO bucket ensured", extra={"bucket": MINIO_BUCKET})
     startup_logger.info("Startup initialization completed")
 
 
+def _dedup_citations(citations: list) -> list:
+    """Remove duplicate citations with same doc + page."""
+    seen = set()
+    out = []
+    for c in citations:
+        key = (c.get("document_name") or c.get("doc_name"), c.get("page_number"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(c)
+    return out
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/proxy/file")
+def proxy_file(bucket: str = Query(...), key: str = Query(...)):
+    """
+    Stream a file from MinIO to the browser.
+    Used by DiagramViewer so the browser never needs to reach MinIO directly.
+    The iframe src becomes: http://localhost:8000/proxy/file?bucket=...&key=...#page=N
+    """
+    from fastapi.responses import StreamingResponse
+    try:
+        response = raw_minio_client.get_object(bucket, key)
+        # Detect content type
+        content_type = "application/pdf" if key.lower().endswith(".pdf") else "application/octet-stream"
+        return StreamingResponse(
+            response,
+            media_type=content_type,
+            headers={
+                "Content-Disposition": f"inline; filename=\"{key.split('/')[-1]}\"",
+                "Cache-Control": "private, max-age=3600",
+            },
+        )
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=f"File not found: {key}")
+
+
+@app.get("/proxy/page")
+def proxy_page(bucket: str = Query(...), key: str = Query(...), page: int = Query(1)):
+    """
+    Extract a single page from a PDF in MinIO and stream it to the browser.
+    The DiagramViewer iframe uses this so it shows exactly the right diagram page.
+    e.g. /proxy/page?bucket=equipments-manuals&key=Manual.pdf&page=2
+    """
+    import io
+    from fastapi.responses import StreamingResponse
+    # Guard: only PDFs can be page-extracted
+    if not key.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail=f"Page extraction only supported for PDF files, got: {key}")
+
+    try:
+        from pypdf import PdfReader, PdfWriter
+    except ImportError:
+        from PyPDF2 import PdfReader, PdfWriter
+
+    try:
+        response = raw_minio_client.get_object(bucket, key)
+        pdf_bytes = response.read()
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        total = len(reader.pages)
+        # clamp page to valid range (1-indexed)
+        page_idx = max(0, min(page - 1, total - 1))
+        writer = PdfWriter()
+        writer.add_page(reader.pages[page_idx])
+        out = io.BytesIO()
+        writer.write(out)
+        out.seek(0)
+        filename = key.split("/")[-1].replace(".pdf", f"_p{page}.pdf")
+        return StreamingResponse(
+            out,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'inline; filename="{filename}"',
+                "Cache-Control": "private, max-age=3600",
+            },
+        )
+    except Exception as e:
+        logger.error("proxy_page failed", extra={"key": key, "page": page, "error": str(e)})
+        raise HTTPException(status_code=404, detail=f"Could not extract page {page} from {key}")
 
 
 def _auth_ok(request: Request) -> bool:
@@ -814,6 +918,46 @@ async def upload_documents(files: List[UploadFile] = File(...), user=Depends(req
             )
 
     return uploaded
+
+
+@app.get("/admin/diagram-index/list")
+def admin_list_diagram_index():
+    """Debug: show all rows currently in diagram_index."""
+    from metadata.db import _conn
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT document_name, page_number, diagram_types, equipment_tags, has_images, image_count
+                FROM diagram_index
+                ORDER BY document_name, page_number
+            """)
+            rows = cur.fetchall()
+    return {
+        "count": len(rows),
+        "rows": [
+            {
+                "document_name": r[0],
+                "page_number": r[1],
+                "diagram_types": r[2],
+                "equipment_tags": r[3],
+                "has_images": r[4],
+                "image_count": r[5],
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.post("/admin/clear-diagram-index")
+def admin_clear_diagram_index():
+    """Wipe the diagram_index table so a fresh reindex starts clean."""
+    from metadata.postgres_client import init_diagram_index
+    from metadata.db import _conn
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("TRUNCATE TABLE diagram_index;")
+    admin_logger.info("diagram_index table cleared")
+    return {"status": "cleared", "table": "diagram_index"}
 
 
 @app.post("/admin/reindex")

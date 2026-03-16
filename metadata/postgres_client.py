@@ -68,3 +68,12 @@ from .users import (
     get_user_by_email,
     get_user_by_id
 )
+
+
+# Re-export from diagram_store (EPIC-04)
+from .diagram_store import (
+    init_diagram_index,
+    upsert_diagram_page,
+    search_diagram_pages,
+    get_all_diagram_pages_for_document,
+)

@@ -5,6 +5,7 @@ from typing import List, Dict, Any, Optional, Tuple
 
 import torch
 from sentence_transformers import CrossEncoder
+from retrieval.retriever import _looks_like_spec_query
 
 from api.logger import get_logger
 from config import (
@@ -146,11 +147,33 @@ def rerank(
         ]
         logger.info("Reranker raw scores", extra={"scores": score_map})
 
-        # Gap filter — can be overridden per call
         gap_threshold = gap_threshold_override if gap_threshold_override is not None \
                         else RERANKER_GAP_THRESHOLD
-        gap_floor     = top_score - gap_threshold
-        after_gap     = [(s, c) for s, c in scored if s >= gap_floor]
+        gap_floor = top_score - gap_threshold
+
+        # Only protect same-document chunks for procedure/manual queries
+        # For tabular/xlsx queries, keep original strict gap filter
+        # so the correct data source wins cleanly
+        is_tabular_query = not _looks_like_spec_query(query)
+
+        top_doc_id = (
+            scored[0][1].get("payload", {}).get("document_id")
+            or scored[0][1].get("payload", {}).get("object_key")
+        ) if scored else None
+
+        after_gap = []
+        for s, c in scored:
+            if s >= gap_floor:
+                after_gap.append((s, c))
+                continue
+            # Same-document protection ONLY for non-tabular queries
+            if not is_tabular_query and top_doc_id:
+                chunk_doc_id = (
+                    c.get("payload", {}).get("document_id")
+                    or c.get("payload", {}).get("object_key")
+                )
+                if chunk_doc_id == top_doc_id:
+                    after_gap.append((s, c))
 
         logger.info(
             "Gap filter",

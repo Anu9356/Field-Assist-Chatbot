@@ -22,6 +22,9 @@ def _looks_like_spec_query(q: str) -> bool:
         "rpm", "bar", "kw", "mohm", "l/min", "lpm", "rms",
         "serial number", "next service due", "operating hours", "tag no", "tag number",
         "ppe", "approved", "document number", "rev",
+        "tools", "required tools", "equipment required", "consumables",
+        "spare parts", "service", "maintenance", "procedure", "inspection",
+        "acceptance criteria", "steps", "6-month", "preventive",
     ]
     # Tabular / XLSX questions — need keyword fallback too
     tabular_keywords = [

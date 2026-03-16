@@ -1,5 +1,6 @@
 from api.logger import get_logger
 from .db import _conn
+from metadata.diagram_store import init_diagram_index
 
 logger = get_logger("metadata.schema")
 
@@ -97,9 +98,17 @@ def init_extended_schema():
     """
     ddl_chat_sessions = """
     CREATE TABLE IF NOT EXISTS chat_sessions (
-        id UUID PRIMARY KEY, title TEXT, summary TEXT, created_at TIMESTAMPTZ DEFAULT NOW(),
-        updated_at TIMESTAMPTZ DEFAULT NOW(), expires_at TIMESTAMPTZ
-    );
+    id UUID PRIMARY KEY,
+    user_id TEXT,
+    title TEXT,
+    summary TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    expires_at TIMESTAMPTZ
+);
+    """
+    ddl_chat_sessions_context = """
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
     DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='chat_sessions' AND column_name='user_id') THEN
             ALTER TABLE chat_sessions ADD COLUMN user_id INTEGER;
@@ -108,12 +117,15 @@ def init_extended_schema():
             ALTER TABLE chat_sessions ADD COLUMN guest_id TEXT;
         END IF;
     END$$;
-    """
+"""
     ddl_chat_messages = """
     CREATE TABLE IF NOT EXISTS chat_messages (
-        id UUID PRIMARY KEY, session_id UUID REFERENCES chat_sessions(id) ON DELETE CASCADE,
-        role TEXT CHECK (role IN ('user','assistant')), content TEXT, created_at TIMESTAMPTZ DEFAULT NOW()
-    );
+    id UUID PRIMARY KEY,
+    session_id UUID REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    role TEXT CHECK (role IN ('user','assistant')),
+    content TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
     """
     ddl_bookmarks = """
     CREATE TABLE IF NOT EXISTS bookmarks (
@@ -132,6 +144,10 @@ def init_extended_schema():
     CREATE INDEX IF NOT EXISTS idx_bookmarks_user ON bookmarks(user_id);
     CREATE INDEX IF NOT EXISTS idx_bookmarks_guest ON bookmarks(guest_id);
     CREATE INDEX IF NOT EXISTS idx_bookmarks_session ON bookmarks(session_id);
+    CREATE INDEX IF NOT EXISTS idx_chat_sessions_user
+    ON chat_sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_chat_messages_session_time
+    ON chat_messages(session_id, created_at);
     """
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -145,4 +161,5 @@ def init_extended_schema():
             cur.execute(ddl_chat_messages)
             cur.execute(ddl_bookmarks)
             cur.execute(ddl_chat_indexes)
+            cur.execute(ddl_chat_sessions_context)
     logger.info("extended document schema ensured")
