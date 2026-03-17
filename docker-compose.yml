@@ -70,7 +70,9 @@ services:
       echo "MinIO bootstrap completed";
 
   fastapi:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
     command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
     env_file:
       - .env
@@ -91,6 +93,23 @@ services:
         condition: service_started
     ports:
       - "8000:8000"
+    restart: unless-stopped
+
+  ui:
+    build:
+      context: ./UI
+      dockerfile: Dockerfile
+    command: sh -c "npm install && npx vite --host 0.0.0.0 --port 5173"
+    environment:
+      - VITE_API_URL=http://localhost:8000
+    volumes:
+      - ./UI:/ui
+      - /ui/node_modules
+    depends_on:
+      fastapi:
+        condition: service_started
+    ports:
+      - "5173:5173"
     restart: unless-stopped
 
   pgadmin:
