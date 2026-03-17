@@ -9,6 +9,7 @@ export interface VisualResult {
   diagram_types: string[];
   equipment_tags: string[];
   citation: string;
+  section_title?: string;
   open_new_tab?: boolean;
 }
 

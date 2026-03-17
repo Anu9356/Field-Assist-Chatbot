@@ -19,7 +19,8 @@
  *   />
  */
 
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback, useEffect, type ReactNode } from "react";
+import type { VisualResponse, VisualResult } from "../types";
 
 // ── Tailwind-safe colour tokens (avoids JIT purge issues) ────────────────
 const COLORS = {
@@ -35,7 +36,7 @@ const COLORS = {
 
 // ── Small sub-components ─────────────────────────────────────────────────
 
-function TagBadge({ label }) {
+function TagBadge({ label }: { label: string }) {
   return (
     <span className={`inline-block text-xs px-2 py-0.5 rounded-full mr-1 mb-1 font-mono ${COLORS.tag}`}>
       {label}
@@ -43,7 +44,17 @@ function TagBadge({ label }) {
   );
 }
 
-function IconBtn({ onClick, title, children, disabled }) {
+function IconBtn({
+  onClick,
+  title,
+  children,
+  disabled,
+}: {
+  onClick?: () => void;
+  title?: string;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
   return (
     <button
       onClick={onClick}
@@ -240,7 +251,15 @@ function DiagramCanvas({ src, alt, pageNumber }: { src?: string; alt?: string; p
 
 // ── Thumbnail strip ──────────────────────────────────────────────────────
 
-function ThumbnailStrip({ results, activeIdx, onSelect }) {
+function ThumbnailStrip({
+  results,
+  activeIdx,
+  onSelect,
+}: {
+  results: VisualResult[];
+  activeIdx: number;
+  onSelect: (idx: number) => void;
+}) {
   if (!results || results.length <= 1) return null;
   return (
     <div className="flex gap-2 overflow-x-auto pb-1 px-1 scrollbar-hide">
@@ -272,11 +291,17 @@ function ThumbnailStrip({ results, activeIdx, onSelect }) {
 
 // ── Main component ───────────────────────────────────────────────────────
 
-export function DiagramViewer({ visual, onClose }) {
+export function DiagramViewer({
+  visual,
+  onClose,
+}: {
+  visual?: VisualResponse | null;
+  onClose?: () => void;
+}) {
   const [activeIdx, setActiveIdx] = useState(0);
 
-  const results    = visual?.results     || [];
-  const suggestions= visual?.suggestions || [];
+  const results: VisualResult[] = visual?.results || [];
+  const suggestions: VisualResult[] = visual?.suggestions || [];
   const needsClarification = visual?.needs_clarification || false;
   const clarification      = visual?.clarification_question;
 
@@ -284,7 +309,7 @@ export function DiagramViewer({ visual, onClose }) {
 
   // Keyboard shortcuts
   useEffect(() => {
-    const handler = (e) => {
+    const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose?.();
       if (e.key === "ArrowRight") setActiveIdx(i => Math.min(i + 1, results.length - 1));
       if (e.key === "ArrowLeft")  setActiveIdx(i => Math.max(i - 1, 0));

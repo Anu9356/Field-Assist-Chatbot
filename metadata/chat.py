@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from psycopg2.extras import RealDictCursor
 from .db import _conn
 
-def create_chat_session(user_id: str = None, title="New Chat", guest_id=None):
+def create_chat_session(*, title="New Chat", user_id=None, guest_id=None):
     session_id = str(uuid.uuid4())
     expires_at = datetime.utcnow() + timedelta(days=7)
     q = """
