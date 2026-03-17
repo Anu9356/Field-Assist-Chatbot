@@ -7,7 +7,6 @@ import json
 from urllib.parse import unquote_plus
 from typing import List, Optional, Dict
 import re
-import re
 from datetime import datetime
 
 import nltk
@@ -103,6 +102,12 @@ class QueryRequest(BaseModel):
 class ChatRequest(BaseModel):
     query: str
 
+class BookmarkCreateRequest(BaseModel):
+    message_id: str
+
+class ChatTitleUpdateRequest(BaseModel):
+    title: str
+
 class NewSessionRequest(BaseModel):
     user_id: Optional[str] = None
     title: Optional[str] = "New Chat"
@@ -139,18 +144,20 @@ def create_new_chat(title: Optional[str] = None, user=Depends(get_current_user))
 
 #     if debug:
 #         return result
+#     if debug:
+#         return result
 
-#     return {
-#         "answer": result.get("answer"),
-#         "confidence_score": result.get("confidence_score"),
-#         "confidence_label": result.get("confidence_label"),
-#         "confidence_reason": result.get("confidence_reason"),
-#         "citations": _dedup_citations((result.get("citations") or [])[:6])[:3],
-#         "visual": result.get("visual"),           # EPIC-04: diagram viewer data
-        # "conflicts": result.get("conflicts"),
-        # "highlighted_pdf_url": result.get("highlighted_pdf_url"),
-#         "time_taken_seconds": (result.get("timing") or {}).get("total_s"),
-#         "metadata": result.get("metadata"),
+    # return {
+    #     "answer": result.get("answer"),
+    #     "confidence_score": result.get("confidence_score"),
+    #     "confidence_label": result.get("confidence_label"),
+    #     "confidence_reason": result.get("confidence_reason"),
+    #     "citations": _dedup_citations((result.get("citations") or [])[:6])[:3],
+    #     "visual": result.get("visual"),           # EPIC-04: diagram viewer data
+    #     "conflicts": result.get("conflicts"),
+    #     # "highlighted_pdf_url": result.get("highlighted_pdf_url"),
+    #     "time_taken_seconds": (result.get("timing") or {}).get("total_s"),
+    #     "metadata": result.get("metadata"),
     # }
 
 
@@ -413,33 +420,187 @@ def remove_bookmark(bookmark_id: str, user=Depends(get_current_user)):
     return {"status": "deleted", "bookmark_id": bookmark_id}
 
 @app.delete("/chat/{session_id}")
-def delete_session(session_id: str):
-    """
-    Delete a session and all its messages.
-    Also evicts from RAM cache.
-    """
-    _memory_manager.evict(session_id)
-    deleted = delete_chat_session(session_id)
+def delete_chat(session_id: str, user=Depends(get_current_user)):
+    ident = _safe_user_id(user)
+    if ident["role"] == "guest" or ident["user_id"] is None:
+        deleted = delete_chat_session(session_id, guest_id=ident["guest_id"])
+    else:
+        deleted = delete_chat_session(session_id, user_id=ident["user_id"])
+    # Fallback: try alternate owner match if role/user_id mismatch
+    if not deleted and ident["guest_id"] and ident["user_id"] is None:
+        try:
+            alt_user_id = int(ident["guest_id"])
+            deleted = delete_chat_session(session_id, user_id=alt_user_id)
+        except Exception:
+            pass
+    if not deleted and ident["user_id"] is not None:
+        deleted = delete_chat_session(session_id, guest_id=str(ident["user_id"]))
     if not deleted:
-        raise HTTPException(status_code=404, detail="Session not found")
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    return {"status": "deleted", "session_id": session_id}
+
+
+@app.patch("/chat/{session_id}/title")
+def update_chat_title_endpoint(
+    session_id: str,
+    req: ChatTitleUpdateRequest,
+    user=Depends(get_current_user),
+):
+    title = (req.title or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Title cannot be empty")
+    if len(title) > 120:
+        raise HTTPException(status_code=400, detail="Title too long (max 120 chars)")
+
+    ident = _safe_user_id(user)
+    if ident["role"] == "guest" or ident["user_id"] is None:
+        updated = update_chat_title(session_id, title, guest_id=ident["guest_id"])
+    else:
+        updated = update_chat_title(session_id, title, user_id=ident["user_id"])
+    if not updated and ident["guest_id"] and ident["user_id"] is None:
+        try:
+            alt_user_id = int(ident["guest_id"])
+            updated = update_chat_title(session_id, title, user_id=alt_user_id)
+        except Exception:
+            pass
+    if not updated and ident["user_id"] is not None:
+        updated = update_chat_title(session_id, title, guest_id=str(ident["user_id"]))
+
+    if not updated:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    return {"status": "updated", "session_id": session_id, "title": title}
+
+
+@app.get("/chat/search")
+def search_chat_history(
+    query: Optional[str] = Query(None, description="Keyword query"),
+    start_date: Optional[str] = Query(None, description="ISO 8601 start datetime"),
+    end_date: Optional[str] = Query(None, description="ISO 8601 end datetime"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user=Depends(get_current_user),
+):
+    if not query and not start_date and not end_date:
+        return {"results": [], "count": 0}
+
+    start_dt = _parse_datetime(start_date)
+    end_dt = _parse_datetime(end_date)
+    if start_dt and end_dt and start_dt > end_dt:
+        raise HTTPException(status_code=400, detail="start_date must be <= end_date")
+
+    user_id = user.get("user_id")
+    role = user.get("role")
+    if role == "guest":
+        rows = search_chat_messages(
+            guest_id=str(user_id),
+            query=query,
+            start_date=start_dt,
+            end_date=end_dt,
+            limit=limit,
+            offset=offset,
+        )
+    else:
+        rows = search_chat_messages(
+            user_id=int(user_id),
+            query=query,
+            start_date=start_dt,
+            end_date=end_dt,
+            limit=limit,
+            offset=offset,
+        )
+
+    results = [
+        {
+            "message_id": r.get("message_id"),
+            "session_id": r.get("session_id"),
+            "session_title": r.get("session_title"),
+            "role": r.get("role"),
+            "content": r.get("content"),
+            "created_at": r.get("created_at"),
+            "summary": _summary(r.get("content") or ""),
+            "deep_link": _deep_link(r.get("session_id"), r.get("message_id")),
+        }
+        for r in rows
+    ]
+    return {"results": results, "count": len(results)}
+
+
+@app.post("/chat/{session_id}/bookmark")
+def create_bookmark_for_message(
+    session_id: str,
+    req: BookmarkCreateRequest,
+    user=Depends(get_current_user),
+):
+    user_id = user.get("user_id")
+    role = user.get("role")
+    try:
+        if role == "guest":
+            result = create_bookmark(
+                session_id=session_id,
+                message_id=req.message_id,
+                guest_id=str(user_id),
+            )
+        else:
+            result = create_bookmark(
+                session_id=session_id,
+                message_id=req.message_id,
+                user_id=int(user_id),
+            )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    msg = result.get("message") or {}
+    message_id = msg.get("id") or req.message_id
     return {
-        "deleted":    True,
+        "bookmark_id": result.get("bookmark_id"),
         "session_id": session_id,
+        "message_id": message_id,
+        "summary": _summary(msg.get("content") or ""),
+        "deep_link": _deep_link(session_id, message_id),
+        "created_at": result.get("created_at"),
     }
 
 
-@app.get("/chat/{session_id}/context")
-def get_session_ctx(session_id: str):
-    """
-    Restore context for a returning user.
-    Returns summary + raw context + recent messages.
-    Warms RAM cache from DB automatically.
-    """
-    ctx = _memory_manager.get_session_context_for_user(session_id)
-    if not ctx.get("found"):
-        raise HTTPException(status_code=404, detail="Session not found")
-    return ctx
+@app.get("/chat/bookmarks")
+def get_bookmarks(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user=Depends(get_current_user),
+):
+    user_id = user.get("user_id")
+    role = user.get("role")
+    if role == "guest":
+        rows = list_bookmarks(guest_id=str(user_id), limit=limit, offset=offset)
+    else:
+        rows = list_bookmarks(user_id=int(user_id), limit=limit, offset=offset)
 
+    results = [
+        {
+            "bookmark_id": r.get("bookmark_id"),
+            "session_id": r.get("session_id"),
+            "session_title": r.get("session_title"),
+            "message_id": r.get("message_id"),
+            "message_created_at": r.get("message_created_at"),
+            "bookmarked_at": r.get("bookmarked_at"),
+            "summary": _summary(r.get("content") or ""),
+            "deep_link": _deep_link(r.get("session_id"), r.get("message_id")),
+        }
+        for r in rows
+    ]
+    return {"results": results, "count": len(results)}
+
+
+@app.delete("/chat/bookmarks/{bookmark_id}")
+def remove_bookmark(bookmark_id: str, user=Depends(get_current_user)):
+    user_id = user.get("user_id")
+    role = user.get("role")
+    if role == "guest":
+        deleted = delete_bookmark(bookmark_id, guest_id=str(user_id))
+    else:
+        deleted = delete_bookmark(bookmark_id, user_id=int(user_id))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Bookmark not found")
+    return {"status": "deleted", "bookmark_id": bookmark_id}
 
 
 def ensure_nltk_nonfatal() -> bool:

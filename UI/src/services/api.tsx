@@ -119,15 +119,14 @@ class RealApiClient implements ApiService {
         id: String(c.index ?? c.id ?? i),
         doc_name: c.document_name ?? c.doc_name ?? 'Unknown',
         page_number: c.page_number,
-        preview_text: c.section_title ?? c.preview_text ?? c.text ?? '',
-        file_url: c.presigned_url ?? c.file_url ?? data.highlighted_pdf_url,
+        preview_text: c.preview_text || c.text,
+        file_url: c.file_url || data.highlighted_pdf_url
       })),
       analysis: data.n8n_response?.output
         ? data.n8n_response.output
         : (typeof data.n8n_response === 'object'
-            ? JSON.stringify(data.n8n_response, null, 2)
-            : String(data.n8n_response || '')),
-      visual: data.visual ?? null,   // EPIC-04: diagram viewer payload
+          ? JSON.stringify(data.n8n_response, null, 2)
+          : String(data.n8n_response || '')),
     };
 
     return { message: aiMessage };
