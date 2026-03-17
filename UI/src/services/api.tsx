@@ -57,6 +57,7 @@ const normalizeMessage = (message: any, index: number): Message => {
     is_error: message?.is_error,
     feedback: message?.feedback,
     analysis: message?.analysis,
+    visual: message?.visual ?? null,
   };
 };
 
@@ -114,6 +115,7 @@ class RealApiClient implements ApiService {
       content: data.answer,
       timestamp: new Date().toISOString(),
       confidence_score: data.confidence_score,
+      visual: data.visual ?? null,
       // BUG FIX: Backend sends index/document_name/presigned_url — map correctly
       citations: (data.citations || []).map((c: any, i: number) => ({
         id: String(c.index ?? c.id ?? i),

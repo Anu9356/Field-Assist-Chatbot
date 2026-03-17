@@ -7,7 +7,6 @@ import json
 from urllib.parse import unquote_plus
 from typing import List, Optional, Dict
 import re
-import re
 from datetime import datetime
 
 import nltk
@@ -62,6 +61,11 @@ from metadata.postgres_client import (
     init_diagram_index,               # EPIC-04: diagram index table
 )
 
+from metadata.chat import (
+    delete_chat_session,
+    
+)
+
 from vectorstore.qdrant_client import (
     ensure_collection,
     delete_vectors,
@@ -114,9 +118,15 @@ def create_new_chat(title: Optional[str] = None, user=Depends(get_current_user))
     role = user.get("role")
     
     if role == "guest":
-        session_id = create_chat_session(title or "New Chat", guest_id=str(user_id))
+        session_id = create_chat_session(
+            title=title or "New Chat",
+            guest_id=str(user_id)
+        )
     else:
-        session_id = create_chat_session(title or "New Chat", user_id=int(user_id))
+        session_id = create_chat_session(
+            title=title or "New Chat",
+            user_id=int(user_id)
+        )
 
     return {
         "session_id": session_id,
@@ -134,16 +144,21 @@ def create_new_chat(title: Optional[str] = None, user=Depends(get_current_user))
 
 #     if debug:
 #         return result
+#     if debug:
+#         return result
 
-#     return {
-#         "answer": result.get("answer"),
-#         "confidence_score": result.get("confidence_score"),
-#         "confidence_label": result.get("confidence_label"),
-#         "confidence_reason": result.get("confidence_reason"),
-#         "citations": (result.get("citations") or [])[:3],
-#         # "highlighted_pdf_url": result.get("highlighted_pdf_url"),
-#         "time_taken_seconds": (result.get("timing") or {}).get("total_s"),
-#     }
+    # return {
+    #     "answer": result.get("answer"),
+    #     "confidence_score": result.get("confidence_score"),
+    #     "confidence_label": result.get("confidence_label"),
+    #     "confidence_reason": result.get("confidence_reason"),
+    #     "citations": _dedup_citations((result.get("citations") or [])[:6])[:3],
+    #     "visual": result.get("visual"),           # EPIC-04: diagram viewer data
+    #     "conflicts": result.get("conflicts"),
+    #     # "highlighted_pdf_url": result.get("highlighted_pdf_url"),
+    #     "time_taken_seconds": (result.get("timing") or {}).get("total_s"),
+    #     "metadata": result.get("metadata"),
+    # }
 
 
 @app.get("/chat/list")
@@ -802,6 +817,7 @@ def query_rag(
         "highlighted_pdf_url": full.get("highlighted_pdf_url"),
         "time_taken_seconds": timing.get("total_s"),
         "n8n_response": n8n_response,
+        "visual": full.get("visual"),
     }
 
 
