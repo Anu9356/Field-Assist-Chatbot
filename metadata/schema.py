@@ -163,3 +163,43 @@ ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
             cur.execute(ddl_chat_indexes)
             cur.execute(ddl_chat_sessions_context)
     logger.info("extended document schema ensured")
+
+def init_historical_jobs_table():
+    ddl_jobs = """
+    CREATE TABLE IF NOT EXISTS historical_jobs (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        job_id TEXT NOT NULL,
+        equipment_id TEXT NOT NULL,
+        model_number TEXT,
+        job_type TEXT,
+        job_date TIMESTAMPTZ,
+        technician_name TEXT,
+        technician_email TEXT,
+        issues_encountered TEXT,
+        resolution_summary TEXT,
+        technician_notes TEXT,
+        outcome TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    """
+
+    ddl_indexes = """
+    CREATE INDEX IF NOT EXISTS idx_hist_jobs_equipment
+    ON historical_jobs(equipment_id);
+
+    CREATE INDEX IF NOT EXISTS idx_hist_jobs_model
+    ON historical_jobs(model_number);
+
+    CREATE INDEX IF NOT EXISTS idx_hist_jobs_job_type
+    ON historical_jobs(job_type);
+
+    CREATE INDEX IF NOT EXISTS idx_hist_jobs_date
+    ON historical_jobs(job_date DESC);
+    """
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl_jobs)
+            cur.execute(ddl_indexes)
+
+    logger.info("historical_jobs table ensured")
