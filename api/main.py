@@ -142,29 +142,6 @@ def create_new_chat(title: Optional[str] = None, user=Depends(get_current_user))
         "user_id":    user_id,
     }
 
-@app.post("/test-job-embedding")
-def test_job_embedding(payload: Dict):
-    jobs: List[Dict] = payload.get("jobs", [])
-
-    if not jobs:
-        raise HTTPException(status_code=400, detail="No jobs provided")
-
-    qdrant_ready_jobs = []
-
-    for job in jobs:
-        text, vector = embed_job(job)
-        job_hash = generate_job_hash(job)
-
-        formatted = format_job_for_qdrant(job, vector, job_hash)
-        qdrant_ready_jobs.append(formatted)
-
-    # 🔥 STORE IN QDRANT
-    upsert_job_vectors(qdrant_ready_jobs)
-
-    return {
-        "message": "Jobs embedded & stored in Qdrant",
-        "total_jobs": len(qdrant_ready_jobs)
-    }
 # @app.post("/chat/{session_id}")
 # def chat_with_memory(
 #     session_id: str,
