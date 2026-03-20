@@ -11,10 +11,13 @@ from ingestion.domain_classifier import classify_document
 from ingestion.equipment_linker import process_document_equipment
 from ingestion.loader_factory import load_document
 from ingestion.relationship_builder import build_relationships_for_document
+from ingestion.work_order_extractor import extract_work_orders
+# from metadata.postgres_client import upsert_work_orders
 from metadata.postgres_client import (
     chunk_exists,
     insert_document,
     upsert_chunk_metadata,
+    upsert_work_orders,
 )
 from metadata.diagram_store import (
     upsert_diagram_page,
@@ -136,6 +139,92 @@ def ingest_document(file_path: str, metadata: Dict[str, Any]):
         etag=etag,
         domain=domain,
     )
+    
+
+    # ──────────────────────────────────────────────────────────────
+    # WORK ORDER EXTRACTION (PAGE-WISE - PRODUCTION)
+    # ──────────────────────────────────────────────────────────────
+    doc_name = (metadata.get("document") or "").lower()
+
+    is_work_order = (
+        domain == "work_order"
+        or "work order" in full_text.lower()
+        or doc_name.startswith("wo-")
+        or "work_order" in doc_name
+    )
+    
+    if is_work_order:
+        try:
+            logger.info(
+                "Work order document detected",
+                extra={"document": metadata.get("document")}
+            )
+
+            all_work_orders = []
+
+            for page in pages:
+                page_no = page.get("page")
+                page_text = page.get("text") or ""
+
+                if not page_text.strip():
+                    continue
+
+                # Only process relevant pages (VERY IMPORTANT)
+                if "work order" not in page_text.lower() and "wo-" not in page_text.lower():
+                    continue
+
+                logger.info(
+                    "Processing page for work orders",
+                    extra={"page": page_no}
+                )
+
+                result = extract_work_orders(page_text,doc_name)
+
+                
+
+                if result:
+                    logger.info(
+                        "Work orders found on page",
+                        extra={"page": page_no, "count": len(result)}
+                    )
+                    all_work_orders.extend(result)
+
+            # ─────────────────────────────
+            # DEDUPLICATION (CRITICAL)
+            # ─────────────────────────────
+            unique_work_orders = {}
+            for wo in all_work_orders:
+                wo_id = wo.get("work_order_id")
+                if wo_id:
+                    unique_work_orders[wo_id] = wo
+
+            final_work_orders = list(unique_work_orders.values())
+
+            # ─────────────────────────────
+            # STORE IN DB
+            # ─────────────────────────────
+            if final_work_orders:
+                upsert_work_orders(final_work_orders)
+
+                logger.info(
+                    "Stored work orders (deduplicated)",
+                    extra={
+                        "count": len(final_work_orders),
+                        "document": metadata.get("document")
+                    }
+                )
+            else:
+                logger.warning(
+                    "No work orders extracted from any page",
+                    extra={"document": metadata.get("document")}
+                )
+
+        except Exception:
+            logger.exception(
+                "Work order pipeline failed",
+                extra={"document": metadata.get("document")}
+            )
+
 
     metadata["document_file_name"] = os.path.basename(metadata.get("document") or object_key or file_path)
 

@@ -78,3 +78,7 @@ from .diagram_store import (
     search_diagram_pages,
     get_all_diagram_pages_for_document,
 )
+
+from .upsert_work_orders import (
+    upsert_work_orders,
+)

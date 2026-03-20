@@ -104,7 +104,8 @@ def init_extended_schema():
     summary TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
-    expires_at TIMESTAMPTZ
+    expires_at TIMESTAMPTZ,
+    work_order_id TEXT NULL
 );
     """
     ddl_chat_sessions_context = """
@@ -137,6 +138,24 @@ ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
         created_at TIMESTAMPTZ DEFAULT NOW()
     );
     """
+    
+    ddl_work_orders = """
+    -- Create a sequence for incremental numbers
+    CREATE SEQUENCE IF NOT EXISTS work_order_seq START 1001;
+
+    -- Create table
+    CREATE TABLE IF NOT EXISTS work_orders (
+        work_order_id TEXT PRIMARY KEY DEFAULT ('WO-' || nextval('work_order_seq')),
+        location TEXT,
+        tasks TEXT,
+        scope TEXT,
+        equipment_ids TEXT[],
+        user_id TEXT NULL,
+        document_name TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    """
+
     ddl_chat_indexes = """
     CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id);
@@ -152,6 +171,7 @@ ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(ddl_documents)
+            cur.execute(ddl_work_orders)
             cur.execute(ddl_alter_chunk)
             cur.execute(ddl_equipment)
             cur.execute(ddl_document_equipment)
