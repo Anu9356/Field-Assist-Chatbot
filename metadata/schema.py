@@ -163,3 +163,185 @@ ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
             cur.execute(ddl_chat_indexes)
             cur.execute(ddl_chat_sessions_context)
     logger.info("extended document schema ensured")
+
+"""
+PASTE THIS FUNCTION into your existing metadata/schema.py file.
+Call it from your app startup alongside the other init_* functions.
+
+It creates all 10 Field Assist tables in FK-safe order.
+Fully idempotent — safe to call on every startup.
+
+NOTE: named equipment_assets (not equipment) to avoid clashing
+      with the existing RAG 'equipment' table.
+      work_orders.assignee_id → users.id  (no separate technicians table)
+"""
+
+def init_field_assist_schema():
+    ddl_locations = """
+    CREATE TABLE IF NOT EXISTS locations (
+        location_id  TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        address      TEXT,
+        region       TEXT,
+        created_at   TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_locations_region ON locations(region);
+    """
+
+    ddl_equipment_assets = """
+    CREATE TABLE IF NOT EXISTS equipment_assets (
+        equipment_id    TEXT PRIMARY KEY,
+        equipment_name  TEXT NOT NULL,
+        equipment_type  TEXT NOT NULL,
+        manufacturer    TEXT,
+        model           TEXT,
+        voltage_rating  TEXT,
+        location_id     TEXT NOT NULL REFERENCES locations(location_id) ON DELETE RESTRICT,
+        install_date    DATE,
+        created_at      TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_equipment_assets_location ON equipment_assets(location_id);
+    CREATE INDEX IF NOT EXISTS idx_equipment_assets_type     ON equipment_assets(equipment_type);
+    """
+
+    ddl_work_order_types = """
+    CREATE TABLE IF NOT EXISTS work_order_types (
+        type_code  TEXT PRIMARY KEY,
+        type_name  TEXT NOT NULL
+    );
+    INSERT INTO work_order_types (type_code, type_name) VALUES
+        ('MAINT', 'Maintenance'),
+        ('INSP',  'Inspection'),
+        ('TEST',  'Testing'),
+        ('REPR',  'Repair'),
+        ('EMRG',  'Emergency')
+    ON CONFLICT (type_code) DO NOTHING;
+    """
+
+    # NULL applies_to_location_id = default for all sites
+    # Non-NULL                    = location-specific override (e.g. bushfire zone)
+    ddl_procedure_templates = """
+    CREATE TABLE IF NOT EXISTS procedure_templates (
+        procedure_id            TEXT PRIMARY KEY,
+        title                   TEXT NOT NULL,
+        work_type               TEXT NOT NULL REFERENCES work_order_types(type_code),
+        equipment_type          TEXT NOT NULL,
+        applies_to_location_id  TEXT REFERENCES locations(location_id) ON DELETE SET NULL,
+        version                 INT  NOT NULL DEFAULT 1,
+        description             TEXT,
+        created_at              TIMESTAMPTZ DEFAULT NOW(),
+        updated_at              TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_proc_tmpl_equipment_type ON procedure_templates(equipment_type);
+    CREATE INDEX IF NOT EXISTS idx_proc_tmpl_work_type      ON procedure_templates(work_type);
+    CREATE INDEX IF NOT EXISTS idx_proc_tmpl_location       ON procedure_templates(applies_to_location_id);
+    """
+
+    ddl_procedure_steps = """
+    CREATE TABLE IF NOT EXISTS procedure_steps (
+        id                   SERIAL PRIMARY KEY,
+        procedure_id         TEXT NOT NULL REFERENCES procedure_templates(procedure_id) ON DELETE CASCADE,
+        step_number          INT  NOT NULL,
+        step_desc            TEXT NOT NULL,
+        acceptance_criteria  TEXT,
+        created_at           TIMESTAMPTZ DEFAULT NOW(),
+        UNIQUE (procedure_id, step_number)
+    );
+    CREATE INDEX IF NOT EXISTS idx_proc_steps_procedure ON procedure_steps(procedure_id);
+    """
+
+    ddl_procedure_tools = """
+    CREATE TABLE IF NOT EXISTS procedure_tools (
+        id            SERIAL PRIMARY KEY,
+        procedure_id  TEXT NOT NULL REFERENCES procedure_templates(procedure_id) ON DELETE CASCADE,
+        tool_name     TEXT NOT NULL,
+        quantity      INT  NOT NULL DEFAULT 1,
+        created_at    TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_proc_tools_procedure ON procedure_tools(procedure_id);
+    """
+
+    ddl_procedure_ppe = """
+    CREATE TABLE IF NOT EXISTS procedure_ppe (
+        id            SERIAL PRIMARY KEY,
+        procedure_id  TEXT NOT NULL REFERENCES procedure_templates(procedure_id) ON DELETE CASCADE,
+        ppe_item      TEXT NOT NULL,
+        created_at    TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_proc_ppe_procedure ON procedure_ppe(procedure_id);
+    """
+
+    ddl_inventory = """
+    CREATE TABLE IF NOT EXISTS inventory (
+        item_id             TEXT PRIMARY KEY,
+        item_name           TEXT         NOT NULL,
+        category            TEXT,
+        unit                TEXT,
+        qty_in_stock        INT          NOT NULL DEFAULT 0,
+        min_stock_level     INT          NOT NULL DEFAULT 0,
+        warehouse_location  TEXT,
+        bin_number          TEXT,
+        supplier            TEXT,
+        unit_cost_aud       NUMERIC(10,2),
+        created_at          TIMESTAMPTZ DEFAULT NOW(),
+        updated_at          TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_inventory_category ON inventory(category);
+    """
+
+    ddl_procedure_materials = """
+    CREATE TABLE IF NOT EXISTS procedure_materials (
+        id            SERIAL PRIMARY KEY,
+        procedure_id  TEXT NOT NULL REFERENCES procedure_templates(procedure_id) ON DELETE CASCADE,
+        item_id       TEXT NOT NULL REFERENCES inventory(item_id)               ON DELETE RESTRICT,
+        qty_required  INT  NOT NULL DEFAULT 1,
+        notes         TEXT,
+        created_at    TIMESTAMPTZ DEFAULT NOW(),
+        UNIQUE (procedure_id, item_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_proc_materials_procedure ON procedure_materials(procedure_id);
+    CREATE INDEX IF NOT EXISTS idx_proc_materials_item      ON procedure_materials(item_id);
+    """
+
+    # assignee_id → users.id  (existing users table serves as technicians)
+    ddl_work_orders = """
+    CREATE TABLE IF NOT EXISTS work_orders (
+        work_order_id   TEXT PRIMARY KEY,
+        title           TEXT NOT NULL,
+        work_type       TEXT NOT NULL REFERENCES work_order_types(type_code),
+        status          TEXT NOT NULL DEFAULT 'Open'
+                            CHECK (status IN ('Open','In Progress','Completed','Cancelled')),
+        priority        TEXT NOT NULL DEFAULT 'Normal'
+                            CHECK (priority IN ('Low','Normal','High','Critical')),
+        location_id     TEXT NOT NULL REFERENCES locations(location_id)           ON DELETE RESTRICT,
+        equipment_id    TEXT NOT NULL REFERENCES equipment_assets(equipment_id)   ON DELETE RESTRICT,
+        procedure_id    TEXT NOT NULL REFERENCES procedure_templates(procedure_id) ON DELETE RESTRICT,
+        assignee_id     INT  REFERENCES users(id)                                 ON DELETE SET NULL,
+        scheduled_date  DATE,
+        estimated_hrs   NUMERIC(5,2),
+        special_notes   TEXT,
+        created_at      TIMESTAMPTZ DEFAULT NOW(),
+        updated_at      TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_wo_location   ON work_orders(location_id);
+    CREATE INDEX IF NOT EXISTS idx_wo_equipment  ON work_orders(equipment_id);
+    CREATE INDEX IF NOT EXISTS idx_wo_procedure  ON work_orders(procedure_id);
+    CREATE INDEX IF NOT EXISTS idx_wo_assignee   ON work_orders(assignee_id);
+    CREATE INDEX IF NOT EXISTS idx_wo_status     ON work_orders(status);
+    CREATE INDEX IF NOT EXISTS idx_wo_sched_date ON work_orders(scheduled_date);
+    """
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl_locations)
+            cur.execute(ddl_equipment_assets)
+            cur.execute(ddl_work_order_types)
+            cur.execute(ddl_procedure_templates)
+            cur.execute(ddl_procedure_steps)
+            cur.execute(ddl_procedure_tools)
+            cur.execute(ddl_procedure_ppe)
+            cur.execute(ddl_inventory)
+            cur.execute(ddl_procedure_materials)
+            cur.execute(ddl_work_orders)
+        conn.commit()
+    logger.info("field_assist tables ensured")

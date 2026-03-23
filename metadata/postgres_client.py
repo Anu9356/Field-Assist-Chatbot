@@ -4,7 +4,8 @@
 from .schema import (
     init_metadata_table,
     init_event_tables,
-    init_extended_schema
+    init_extended_schema,
+    init_field_assist_schema
 )
 
 # Re-export from chunks
