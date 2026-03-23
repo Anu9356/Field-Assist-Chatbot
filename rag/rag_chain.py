@@ -6,6 +6,7 @@ import time
 from typing import Dict, Any, List, Optional, Tuple
 from rag.memory_manager import MemoryManager
 from rag.memory_manager import MemoryManager
+from rag.field_assist_classifier import classify_query, ROUTE_DB, ROUTE_RAG
 
 from api.logger import get_logger
 
@@ -969,9 +970,21 @@ def rag_answer_with_memory(query: str, session_id: str) -> Dict[str, Any]:
     # 4. NOW store user message in DB + RAM
     insert_chat_message(session_id, "user", query)
     memory_manager.update_memory(session_id, "user", query)
+    
+    route = classify_query(query)
 
+    if route == ROUTE_DB:
+        # start_t = time.perf_counter()
+        # result  = _n8n_db_response(retrieval_query, session_id, start_t)
+        # if result is None:
+        #     # n8n failed — graceful degradation to RAG
+        #     logger.warning("n8n unavailable, falling back to RAG pipeline")
+        #     result = rag_answer(retrieval_query, query)
+        result = rag_answer(retrieval_query, query)
+    else:
+        result = rag_answer(retrieval_query, query)
     # 5. Run RAG
-    result = rag_answer(retrieval_query, query)
+    # result = rag_answer(retrieval_query, query)
 
     answer = result.get("answer", "")
 

@@ -49,6 +49,7 @@ from metadata.postgres_client import (
     delete_document,
     delete_by_object_key,
     init_extended_schema,
+    init_field_assist_schema,
     init_user_table,
     create_chat_session,
     list_active_sessions,
@@ -79,6 +80,9 @@ from vectorstore.qdrant_client import (
 from rag.rag_chain import rag_answer,rag_answer_with_memory
 from auth.dependencies import get_current_user
 from api.auth_routes import router as auth_router
+
+from api.work_order_upload import router as admin_router
+
 from api.historical_jobs_routes import router as historical_jobs_router
 
 
@@ -93,6 +97,8 @@ HIGHLIGHT_PREFIX = os.getenv("HIGHLIGHT_PREFIX", "highlights/")
 
 app = FastAPI(title="Field Assist RAG API", version="1.0.0")
 app.include_router(auth_router)
+
+app.include_router(admin_router)
 app.include_router(historical_jobs_router)
 
 app.add_middleware(
@@ -458,6 +464,7 @@ def startup():
     init_metadata_table()
     init_event_tables()
     init_extended_schema()
+    init_field_assist_schema()
     init_historical_jobs_table()
     init_user_table()
     init_diagram_index()               # EPIC-04: diagram index table
