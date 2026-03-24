@@ -105,9 +105,8 @@ def init_extended_schema():
     work_order_id TEXT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
-    expires_at TIMESTAMPTZ,
-    work_order_id TEXT NULL
-);  
+    expires_at TIMESTAMPTZ
+);
     ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS work_order_id TEXT;
     """
     ddl_chat_sessions_context = """
@@ -141,32 +140,6 @@ ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
     );
     """
     
-    ddl_work_orders = """
-    CREATE TABLE IF NOT EXISTS work_orders (
-        work_order_id   TEXT PRIMARY KEY,
-        title           TEXT NOT NULL,
-        work_type       TEXT NOT NULL REFERENCES work_order_types(type_code),
-        status          TEXT NOT NULL DEFAULT 'Open'
-                            CHECK (status IN ('Open','In Progress','Completed','Cancelled')),
-        priority        TEXT NOT NULL DEFAULT 'Normal'
-                            CHECK (priority IN ('Low','Normal','High','Critical')),
-        location_id     TEXT NOT NULL REFERENCES locations(location_id)           ON DELETE RESTRICT,
-        equipment_id    TEXT NOT NULL REFERENCES equipment_assets(equipment_id)   ON DELETE RESTRICT,
-        procedure_id    TEXT NOT NULL REFERENCES procedure_templates(procedure_id) ON DELETE RESTRICT,
-        assignee_id     INT  REFERENCES users(id)                                 ON DELETE SET NULL,
-        scheduled_date  DATE,
-        estimated_hrs   NUMERIC(5,2),
-        special_notes   TEXT,
-        created_at      TIMESTAMPTZ DEFAULT NOW(),
-        updated_at      TIMESTAMPTZ DEFAULT NOW()
-    );
-    CREATE INDEX IF NOT EXISTS idx_wo_location   ON work_orders(location_id);
-    CREATE INDEX IF NOT EXISTS idx_wo_equipment  ON work_orders(equipment_id);
-    CREATE INDEX IF NOT EXISTS idx_wo_procedure  ON work_orders(procedure_id);
-    CREATE INDEX IF NOT EXISTS idx_wo_assignee   ON work_orders(assignee_id);
-    CREATE INDEX IF NOT EXISTS idx_wo_status     ON work_orders(status);
-    CREATE INDEX IF NOT EXISTS idx_wo_sched_date ON work_orders(scheduled_date);
-    """
 
     ddl_chat_indexes = """
     CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at DESC);
@@ -183,7 +156,6 @@ ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(ddl_documents)
-            cur.execute(ddl_work_orders)
             cur.execute(ddl_alter_chunk)
             cur.execute(ddl_equipment)
             cur.execute(ddl_document_equipment)
@@ -411,6 +383,10 @@ def init_historical_jobs_table():
         created_at TIMESTAMPTZ DEFAULT NOW()
     );
     """
+    ddl_alter = """
+    ALTER TABLE historical_jobs ADD COLUMN IF NOT EXISTS work_type TEXT;
+    ALTER TABLE historical_jobs ADD COLUMN IF NOT EXISTS job_type TEXT;
+    """
 
     ddl_indexes = """
     CREATE INDEX IF NOT EXISTS idx_hist_jobs_equipment
@@ -429,6 +405,7 @@ def init_historical_jobs_table():
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(ddl_jobs)
+            cur.execute(ddl_alter)
             cur.execute(ddl_indexes)
 
     logger.info("historical_jobs table ensured")

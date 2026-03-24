@@ -48,6 +48,12 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
       </div>
       
       <div className="flex items-center gap-3">
+         <button className={clsx(styles.logoutBtn, "text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20")}>
+           Logout
+         </button>
+         <button className={clsx(styles.endChatBtn, "text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700")}>
+           End Chat
+         </button>
          {/* Mode Switcher */}
          <div className={clsx(styles.modeSwitcher, "bg-gray-100 dark:bg-gray-700 border border-gray-200 dark:border-gray-600", !browserInfo.supportsVoice && "opacity-50 cursor-not-allowed")}>
            <div className={clsx(styles.modeGlider, isContinuousMode && styles.gliderRight, "bg-white dark:bg-gray-600 shadow-sm")} />
