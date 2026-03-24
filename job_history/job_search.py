@@ -13,7 +13,7 @@ def search_job_history(
     query: str,
     equipment_id: Optional[str] = None,
     model_number: Optional[str] = None,
-    job_type: Optional[str] = None,
+    work_type: Optional[str] = None,
     limit: int = 5,
     offset: int = 0,
 ) -> Dict:
@@ -36,10 +36,10 @@ def search_job_history(
             "match": {"value": model_number}
         })
 
-    if job_type:
+    if work_type:
         must_conditions.append({
             "key": "job_type",
-            "match": {"value": job_type}
+            "match": {"value": work_type}
         })
 
     query_filter = {"must": must_conditions} if must_conditions else None
@@ -76,18 +76,17 @@ def search_job_history(
             "score": final_score,
 
             # ✅ Required fields
-            "job_id": payload.get("job_id"),
+            "work_order_id": payload.get("work_order_id"),
             "job_date": payload.get("job_date"),
-            "technician_name": payload.get("technician_name"),
             "issues_encountered": payload.get("issues_encountered"),
-            "technician_notes":payload.get("technician_notes"),
+            "user_notes":payload.get("_notes"),
             "resolution_summary": payload.get("resolution_summary"),
             "outcome": payload.get("outcome"),
 
             # optional but useful
             "equipment_id": payload.get("equipment_id"),
             "model_number": payload.get("model_number"),
-            "job_type": payload.get("job_type"),
+            "work_type": payload.get("work_type"),
         })
 
     #  Sort by final score
