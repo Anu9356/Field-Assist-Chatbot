@@ -140,20 +140,30 @@ ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
     """
     
     ddl_work_orders = """
-    -- Create a sequence for incremental numbers
-    CREATE SEQUENCE IF NOT EXISTS work_order_seq START 1001;
-
-    -- Create table
     CREATE TABLE IF NOT EXISTS work_orders (
-        work_order_id TEXT PRIMARY KEY DEFAULT ('WO-' || nextval('work_order_seq')),
-        location TEXT,
-        tasks TEXT,
-        scope TEXT,
-        equipment_ids TEXT[],
-        user_id TEXT NULL,
-        document_name TEXT,
-        created_at TIMESTAMPTZ DEFAULT NOW()
+        work_order_id   TEXT PRIMARY KEY,
+        title           TEXT NOT NULL,
+        work_type       TEXT NOT NULL REFERENCES work_order_types(type_code),
+        status          TEXT NOT NULL DEFAULT 'Open'
+                            CHECK (status IN ('Open','In Progress','Completed','Cancelled')),
+        priority        TEXT NOT NULL DEFAULT 'Normal'
+                            CHECK (priority IN ('Low','Normal','High','Critical')),
+        location_id     TEXT NOT NULL REFERENCES locations(location_id)           ON DELETE RESTRICT,
+        equipment_id    TEXT NOT NULL REFERENCES equipment_assets(equipment_id)   ON DELETE RESTRICT,
+        procedure_id    TEXT NOT NULL REFERENCES procedure_templates(procedure_id) ON DELETE RESTRICT,
+        assignee_id     INT  REFERENCES users(id)                                 ON DELETE SET NULL,
+        scheduled_date  DATE,
+        estimated_hrs   NUMERIC(5,2),
+        special_notes   TEXT,
+        created_at      TIMESTAMPTZ DEFAULT NOW(),
+        updated_at      TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE INDEX IF NOT EXISTS idx_wo_location   ON work_orders(location_id);
+    CREATE INDEX IF NOT EXISTS idx_wo_equipment  ON work_orders(equipment_id);
+    CREATE INDEX IF NOT EXISTS idx_wo_procedure  ON work_orders(procedure_id);
+    CREATE INDEX IF NOT EXISTS idx_wo_assignee   ON work_orders(assignee_id);
+    CREATE INDEX IF NOT EXISTS idx_wo_status     ON work_orders(status);
+    CREATE INDEX IF NOT EXISTS idx_wo_sched_date ON work_orders(scheduled_date);
     """
 
     ddl_chat_indexes = """
@@ -246,12 +256,15 @@ def init_field_assist_schema():
         title                   TEXT NOT NULL,
         work_type               TEXT NOT NULL REFERENCES work_order_types(type_code),
         equipment_type          TEXT NOT NULL,
-        applies_to_location_id  TEXT REFERENCES locations(location_id) ON DELETE SET NULL,
         version                 INT  NOT NULL DEFAULT 1,
         description             TEXT,
         created_at              TIMESTAMPTZ DEFAULT NOW(),
         updated_at              TIMESTAMPTZ DEFAULT NOW()
     );
+    -- Add location override column if this table pre-existed without it
+    ALTER TABLE procedure_templates
+        ADD COLUMN IF NOT EXISTS applies_to_location_id
+        TEXT REFERENCES locations(location_id) ON DELETE SET NULL;
     CREATE INDEX IF NOT EXISTS idx_proc_tmpl_equipment_type ON procedure_templates(equipment_type);
     CREATE INDEX IF NOT EXISTS idx_proc_tmpl_work_type      ON procedure_templates(work_type);
     CREATE INDEX IF NOT EXISTS idx_proc_tmpl_location       ON procedure_templates(applies_to_location_id);
@@ -343,6 +356,20 @@ def init_field_assist_schema():
         created_at      TIMESTAMPTZ DEFAULT NOW(),
         updated_at      TIMESTAMPTZ DEFAULT NOW()
     );
+    -- If table existed from a prior schema, add missing columns safely.
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS title          TEXT;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS work_type      TEXT;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS status         TEXT;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS priority       TEXT;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS location_id    TEXT;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS equipment_id   TEXT;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS procedure_id   TEXT;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS assignee_id    INT;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS scheduled_date DATE;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS estimated_hrs  NUMERIC(5,2);
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS special_notes  TEXT;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS created_at     TIMESTAMPTZ;
+    ALTER TABLE work_orders ADD COLUMN IF NOT EXISTS updated_at     TIMESTAMPTZ;
     CREATE INDEX IF NOT EXISTS idx_wo_location   ON work_orders(location_id);
     CREATE INDEX IF NOT EXISTS idx_wo_equipment  ON work_orders(equipment_id);
     CREATE INDEX IF NOT EXISTS idx_wo_procedure  ON work_orders(procedure_id);

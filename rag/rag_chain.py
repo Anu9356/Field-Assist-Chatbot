@@ -5,8 +5,8 @@ import re
 import time
 from typing import Dict, Any, List, Optional, Tuple
 from rag.memory_manager import MemoryManager
-from rag.memory_manager import MemoryManager
 from rag.field_assist_classifier import classify_query, ROUTE_DB, ROUTE_RAG
+from integration.n8n_client import send_to_n8n_field_assist
 
 from api.logger import get_logger
 
@@ -941,7 +941,8 @@ Answer ONLY "YES" or "NO".
     except Exception:
         return False
 
-def rag_answer_with_memory(query: str, session_id: str) -> Dict[str, Any]:
+def rag_answer_with_memory(query: str, session_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:
+    route = classify_query(query)
 
     # 1. Build/restore memory from DB
     memory_manager.build_memory(session_id)
@@ -957,38 +958,43 @@ def rag_answer_with_memory(query: str, session_id: str) -> Dict[str, Any]:
     if use_memory:
         rewritten_query = rewrite_query(history, query)
         retrieval_query = rewritten_query.strip()
-        # Safety check — if rewrite looks like it dropped important terms, use original
-        # e.g. original has EQ-001 but rewrite doesn't → use original
+        # Safety check - if rewrite looks like it dropped important terms, use original
+        # e.g. original has EQ-001 but rewrite doesn't -> use original
         original_tokens = set(re.findall(r'\b[A-Z]{2,3}-\d{3,6}\b', query, re.IGNORECASE))
         rewritten_tokens = set(re.findall(r'\b[A-Z]{2,3}-\d{3,6}\b', retrieval_query, re.IGNORECASE))
         if original_tokens and not original_tokens.issubset(rewritten_tokens):
-            retrieval_query = query  # rewrite dropped equipment IDs — use original
-            logger.info(f"Rewrite dropped equipment IDs, using original query")
+            retrieval_query = query  # rewrite dropped equipment IDs - use original
+            logger.info("Rewrite dropped equipment IDs, using original query")
     else:
         retrieval_query = query
 
     # 4. NOW store user message in DB + RAM
     insert_chat_message(session_id, "user", query)
     memory_manager.update_memory(session_id, "user", query)
-    
-    route = classify_query(query)
 
-    if route == ROUTE_DB:
-        # start_t = time.perf_counter()
-        # result  = _n8n_db_response(retrieval_query, session_id, start_t)
-        # if result is None:
-        #     # n8n failed — graceful degradation to RAG
-        #     logger.warning("n8n unavailable, falling back to RAG pipeline")
-        #     result = rag_answer(retrieval_query, query)
-        result = rag_answer(retrieval_query, query)
-    else:
-        result = rag_answer(retrieval_query, query)
     # 5. Run RAG
-    # result = rag_answer(retrieval_query, query)
+    result = rag_answer(retrieval_query, query)
+
+    # 6. If DB route, also call field-assist n8n webhook and attach response
+    n8n_response = None
+    if route == ROUTE_DB:
+        n8n_payload = {
+            "session_id": session_id,
+            "query": query,
+            "user_id": user_id,
+        }
+        try:
+            n8n_response = send_to_n8n_field_assist(n8n_payload)
+        except Exception as e:
+            logger.error("Failed to send request to n8n field-assist", extra={"error": str(e)})
+            n8n_response = None
+
+    result["route"] = route
+    result["db_response"] = n8n_response
 
     answer = result.get("answer", "")
 
-    # 6. Store assistant response
+    # 7. Store assistant response
     insert_chat_message(session_id, "assistant", answer)
     memory_manager.update_memory(session_id, "assistant", answer)
 

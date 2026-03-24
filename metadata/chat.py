@@ -44,10 +44,10 @@ def list_active_sessions(user_id: str = None):
     if user_id:
         q = """
         SELECT id, title, updated_at FROM chat_sessions
-        WHERE user_id = %s 
+        WHERE user_id::text = %s 
         ORDER BY updated_at DESC;
         """
-        params = (user_id,)
+        params = (str(user_id),)
     else:
         q = "SELECT id, title, updated_at FROM chat_sessions ORDER BY updated_at DESC;"
         params = ()
@@ -61,13 +61,13 @@ def list_user_sessions(user_id: str):
     q = """
     SELECT id, title, updated_at
     FROM chat_sessions
-    WHERE user_id = %s
+    WHERE user_id::text = %s
     ORDER BY updated_at DESC;
     """
 
     with _conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(q, (user_id,))
+            cur.execute(q, (str(user_id),))
             return cur.fetchall() or []
 
 def list_guest_sessions(guest_id: str):
@@ -99,7 +99,7 @@ def attach_guest_sessions_to_user(guest_id: str, user_id: str):
 
 def _session_owner_clause(user_id=None, guest_id=None, table_alias="s"):
     if user_id is not None:
-        return f"{table_alias}.user_id = %s", [user_id]
+        return f"{table_alias}.user_id::text = %s", [str(user_id)]
     return f"{table_alias}.guest_id = %s", [guest_id]
 
 

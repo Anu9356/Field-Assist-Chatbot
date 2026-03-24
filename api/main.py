@@ -464,9 +464,9 @@ def startup():
     init_metadata_table()
     init_event_tables()
     init_extended_schema()
+    init_user_table()
     init_field_assist_schema()
     init_historical_jobs_table()
-    init_user_table()
     init_diagram_index()               # EPIC-04: diagram index table
     ensure_collection()
     ensure_bucket(MINIO_BUCKET)
@@ -767,19 +767,23 @@ def query_rag(
     user=Depends(get_current_user),
     debug: bool = Query(False, description="Return full response when true")
 ):
-    full = rag_answer_with_memory(req.query, session_id)
+    user_id = user.get("user_id")
+    full = rag_answer_with_memory(req.query, session_id, str(user_id) if user_id is not None else None)
 
     n8n_payload = {
-        "name_of_technician": "Anubhav Dhage",
-        "technician_id": "TC001",
-        "task_id": "TASK1",
+        "name_of_technician": user.get("name"),
+        "technician_id": user.get("user_id"),
+        # "task_id": "TASK1",
         "session_id": session_id,
-        "task_name": "handling sf6 gas",
-        "task_description": "this task contains handling the sf6 gas and the corresponding equipment by going to the location",
-        "location": "pune",
+        # "task_name": "handling sf6 gas",
+        # "task_description": "this task contains handling the sf6 gas and the corresponding equipment by going to the location",
+        "location": "Pune",
+        "user_email": user.get("email"),
+        "user_role": user.get("role"),
 
         "query": req.query,
         "answer": full.get("answer"),
+        "db_response": full.get("db_response"),
 
         "confidence_score": full.get("confidence_score", 0),
         "confidence_label": full.get("confidence_label", "LOW"),
@@ -826,6 +830,7 @@ def query_rag(
     timing = full.get("timing") or {}
     return {
         "answer": full.get("answer"),
+        "db_response": full.get("db_response"),
         "confidence_score": full.get("confidence_score"),
         "confidence_label": full.get("confidence_label"),
         "confidence_reason": full.get("confidence_reason"),

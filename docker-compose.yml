@@ -99,12 +99,12 @@ services:
     build:
       context: ./UI
       dockerfile: Dockerfile
-    command: sh -c "npm install && npx vite --host 0.0.0.0 --port 5173"
+    command: npm run dev -- --host 0.0.0.0 --port 5173
     environment:
-      - VITE_API_URL=http://110.232.118.177:8000
+      - VITE_API_URL=/api
     volumes:
       - ./UI:/ui
-      - /ui/node_modules
+      - node_modules:/ui/node_modules
     depends_on:
       fastapi:
         condition: service_started
@@ -147,4 +147,4 @@ volumes:
   hf_cache:
   pgadmin_data:
   n8n_data:
-
+  node_modules:
