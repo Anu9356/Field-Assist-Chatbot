@@ -10,6 +10,7 @@ interface ChatHeaderProps {
   onToggleVoiceMode: (enable: boolean) => void;
   onOpenHelp: () => void;
   onOpenMicTest: () => void;
+  onEndChat: () => void;
 }
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({ 
@@ -17,7 +18,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   isContinuousMode, 
   onToggleVoiceMode, 
   onOpenHelp, 
-  onOpenMicTest 
+  onOpenMicTest,
+  onEndChat,
 }) => {
   const { browserInfo, volume, setVolume, rate, setRate, autoPlay, setAutoPlay } = use_voice();
   const [showSettings, setShowSettings] = useState(false);
@@ -51,7 +53,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
          <button className={clsx(styles.logoutBtn, "text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20")}>
            Logout
          </button>
-         <button className={clsx(styles.endChatBtn, "text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700")}>
+         <button onClick={onEndChat} className={clsx(styles.endChatBtn, "text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700")}>
            End Chat
          </button>
          {/* Mode Switcher */}
