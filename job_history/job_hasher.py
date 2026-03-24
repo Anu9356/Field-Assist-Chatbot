@@ -9,10 +9,10 @@ def generate_job_hash(job: Dict) -> str:
     """
 
     hash_input = {
-        "job_id": job.get("job_id"),
+        "work_order_id": job.get("work_order_id"),
         "equipment_id": job.get("equipment_id"),
         "model_number": job.get("model_number"),
-        "job_type": job.get("job_type"),
+        "work_type": job.get("work_type"),
 
         # core semantic fields
         "issues_encountered": job.get("issues_encountered"),

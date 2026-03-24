@@ -12,16 +12,13 @@ def format_job_for_qdrant(job: Dict, vector: list, job_hash: str) -> Dict[str, A
         "vector": vector,
 
         "payload": {
-            "job_id": job.get("job_id"),
+            "work_order_id": job.get("work_order_id"),
             "equipment_id": job.get("equipment_id"),
             "model_number": job.get("model_number"),
-            "job_type": job.get("job_type"),
+            "work_type": job.get("work_type"),
             "job_date": str(job.get("job_date")),
 
-            "technician_name": job.get("technician_name"),
-            "technician_email": job.get("technician_email"),
-
-            "technician_notes": job.get("technician_notes"),
+            "user_notes": job.get("user_notes"),
             "issues_encountered": job.get("issues_encountered"),
             "resolution_summary": job.get("resolution_summary"),
             "outcome": job.get("outcome"),

@@ -1,21 +1,51 @@
-from fastapi import APIRouter, Query, Depends, HTTPException
-from historical_jobs.models import HistoricalJobBatch
+from fastapi import APIRouter, Query, Depends, HTTPException,Request,Body
+from historical_jobs.models import HistoricalJob
 from historical_jobs.ingestion_pipeline import ingest_historical_jobs
 from job_history.job_search import search_job_history
 
 from job_history.llm_query_parser import extract_filters_with_llm
 from auth.dependencies import get_current_user
 from metadata.db import _conn
-
+# from auth.dependencies import get_current_user
+from datetime import datetime
 router = APIRouter()
 
 
-@router.post("/historical-jobs/ingest")
-def ingest_jobs(data: HistoricalJobBatch):
 
-    result = ingest_historical_jobs(data.jobs)
+@router.post("/historical-jobs/ingest/{session_id}")
+async def ingest_jobs(
+    session_id: str,
+    body: dict = Body(...),          # ← this is what makes Swagger show the body field
+    user=Depends(get_current_user),
+):
+    # Required fields
+    required = ["work_order_id", "equipment_id", "job_date"]
+    missing = [f for f in required if not body.get(f)]
+    if missing:
+        raise HTTPException(status_code=422, detail=f"Missing required fields: {missing}")
 
+    # Parse and validate job_date
+    try:
+        job_date = datetime.fromisoformat(str(body["job_date"]))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid job_date format. Expected ISO 8601.")
+
+    job = {
+        "work_order_id":      body["work_order_id"],
+        "equipment_id":       body["equipment_id"],
+        "model_number":       body.get("model_number"),
+        "work_type":          body.get("work_type"),
+        "job_date":           job_date,
+        "user_notes":         body.get("user_notes"),
+        "issues_encountered": body.get("issues_encountered"),
+        "resolution_summary": body.get("resolution_summary"),
+        "outcome":            body.get("outcome"),
+        "work_order_status":  body.get("work_order_status"),
+    }
+
+    result = ingest_historical_jobs(job, session_id, user)
     return result
+
 
 @router.get("/jobs/history")
 def get_job_history(
