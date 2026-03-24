@@ -11,6 +11,8 @@ interface EndChatModalProps {
   isOpen: boolean;
   onClose: () => void;
   userId?: number | null;
+  sessionId?: string | null;
+  onSaved?: () => void;
 }
 
 const statusOptions = [
@@ -20,7 +22,7 @@ const statusOptions = [
   { value: 'escalated', label: 'Escalated' },
 ];
 
-export const EndChatModal = ({ isOpen, onClose, userId }: EndChatModalProps) => {
+export const EndChatModal = ({ isOpen, onClose, userId, sessionId, onSaved }: EndChatModalProps) => {
   const [status, setStatus] = useState('open');
   const [workOrders, setWorkOrders] = useState<WorkOrderOption[]>([]);
   const [workOrderId, setWorkOrderId] = useState('');
@@ -98,6 +100,46 @@ export const EndChatModal = ({ isOpen, onClose, userId }: EndChatModalProps) => 
     userNotes,
     outcome,
   ]);
+
+  const handleSave = async () => {
+    setError(null);
+    if (!sessionId) {
+      setError('Session id not available.');
+      return;
+    }
+    if (!workOrderId || !equipment?.equipment_id) {
+      setError('Work order and equipment are required.');
+      return;
+    }
+    if (!canSubmit) {
+      setError('Please complete all required fields.');
+      return;
+    }
+
+    const payload = {
+      work_order_id: workOrderId,
+      equipment_id: equipment?.equipment_id,
+      model_number: modelNumber || undefined,
+      work_type: workType || undefined,
+      job_date: jobDate || undefined,
+      issues_encountered: issues || undefined,
+      resolution_summary: resolutionSummary || undefined,
+      user_notes: userNotes || undefined,
+      outcome: outcome || undefined,
+      work_order_status: status,
+    };
+
+    try {
+      setLoading(true);
+      await api.ingestHistoricalJob(sessionId, payload);
+      if (onSaved) onSaved();
+      onClose();
+    } catch (e: any) {
+      setError(e?.message || 'Failed to save job');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -182,7 +224,7 @@ export const EndChatModal = ({ isOpen, onClose, userId }: EndChatModalProps) => 
 
         <div className={clsx(styles.footer, 'bg-gray-50 dark:bg-gray-800/50 border-gray-100 dark:border-gray-700')}>
           <button onClick={onClose} className={styles.secondaryBtn}>Cancel</button>
-          <button onClick={onClose} className={styles.primaryBtn} disabled={!canSubmit}>
+          <button onClick={handleSave} className={styles.primaryBtn} disabled={!canSubmit || loading}>
             Save
           </button>
         </div>

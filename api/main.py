@@ -64,6 +64,7 @@ from metadata.postgres_client import (
     delete_bookmark,
     init_diagram_index,               # EPIC-04: diagram index table
     init_historical_jobs_table,
+    get_chat_session_status,
 )
 
 from metadata.chat import (
@@ -768,6 +769,12 @@ def query_rag(
     debug: bool = Query(False, description="Return full response when true")
 ):
     user_id = user.get("user_id")
+    session_status = (get_chat_session_status(session_id) or "").lower()
+    if session_status in {"completed", "escalated", "closed"}:
+        raise HTTPException(
+            status_code=403,
+            detail="This chat session is read-only. Start a new chat to continue."
+        )
     full = rag_answer_with_memory(req.query, session_id, str(user_id) if user_id is not None else None)
 
     n8n_payload = {

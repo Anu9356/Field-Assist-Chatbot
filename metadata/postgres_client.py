@@ -54,6 +54,8 @@ from .chat import (
     delete_chat_session,
     search_chat_messages,
     update_chat_title,
+    get_chat_session_status,
+    update_chat_session_status,
 )
 
 # Re-export from bookmarks

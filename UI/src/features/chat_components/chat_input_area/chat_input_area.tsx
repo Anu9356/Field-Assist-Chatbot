@@ -17,12 +17,13 @@ interface ChatInputAreaProps {
   onCancelCountdown: () => void;
   voiceError: string | null;
   onClearError: () => void;
+  readOnly?: boolean;
 }
 
 export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
   input, setInput, isThinking, isListening, isContinuousMode,
   autoSendEnabled, onToggleAutoSend, onMicClick, onSubmit,
-  countdown, onCancelCountdown, voiceError, onClearError
+  countdown, onCancelCountdown, voiceError, onClearError, readOnly
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -66,6 +67,7 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
            <button 
              type="button" 
              onClick={onToggleAutoSend} 
+             disabled={readOnly}
              className={clsx(
                styles.zapButton, 
                autoSendEnabled 
@@ -75,19 +77,19 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
            >
              <Zap className="w-4 h-4" /> 
            </button>
-           <button type="button" onClick={onMicClick} className={clsx("p-3 rounded-full shadow-lg transition-all flex items-center justify-center", isListening ? "bg-red-500 animate-pulse scale-110" : "bg-blue-600 hover:bg-blue-700")}>
+           <button type="button" onClick={onMicClick} disabled={readOnly} className={clsx("p-3 rounded-full shadow-lg transition-all flex items-center justify-center", isListening ? "bg-red-500 animate-pulse scale-110" : "bg-blue-600 hover:bg-blue-700", readOnly && "opacity-50 cursor-not-allowed")}>
              {isListening ? <MicOff className="w-5 h-5 text-white" /> : <Mic className="w-5 h-5 text-white" />}
            </button>
         </div>
 
-        <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className={styles.inputForm}>
+        <form onSubmit={(e) => { e.preventDefault(); if (!readOnly) onSubmit(); }} className={styles.inputForm}>
           <input 
             ref={inputRef} 
             type="text" 
             value={input} 
             onChange={(e) => { setInput(e.target.value); if(countdown !== null) onCancelCountdown(); }} 
-            disabled={isThinking || (isListening && countdown === null)} 
-            placeholder={isContinuousMode ? "Voice Mode Active..." : (isListening ? "Listening..." : "Ask a question...")} 
+            disabled={readOnly || isThinking || (isListening && countdown === null)} 
+            placeholder={readOnly ? "This chat is read-only. Start a new chat to continue." : (isContinuousMode ? "Voice Mode Active..." : (isListening ? "Listening..." : "Ask a question..."))} 
             className={clsx(
               styles.textInput, 
               isListening 
@@ -97,7 +99,7 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
           />
           <button 
             type="submit" 
-            disabled={isThinking || !input.trim()} 
+            disabled={readOnly || isThinking || !input.trim()} 
             className={clsx(
               styles.sendButton, 
               "bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white"
