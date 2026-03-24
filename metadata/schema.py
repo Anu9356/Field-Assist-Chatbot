@@ -102,11 +102,13 @@ def init_extended_schema():
     user_id TEXT,
     title TEXT,
     summary TEXT,
+    work_order_id TEXT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     expires_at TIMESTAMPTZ,
     work_order_id TEXT NULL
-);
+);  
+    ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS work_order_id TEXT;
     """
     ddl_chat_sessions_context = """
 ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
@@ -397,16 +399,14 @@ def init_historical_jobs_table():
     ddl_jobs = """
     CREATE TABLE IF NOT EXISTS historical_jobs (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        job_id TEXT NOT NULL,
+        work_order_id TEXT NOT NULL,
         equipment_id TEXT NOT NULL,
         model_number TEXT,
-        job_type TEXT,
+        work_type TEXT,
         job_date TIMESTAMPTZ,
-        technician_name TEXT,
-        technician_email TEXT,
         issues_encountered TEXT,
         resolution_summary TEXT,
-        technician_notes TEXT,
+        user_notes TEXT,
         outcome TEXT,
         created_at TIMESTAMPTZ DEFAULT NOW()
     );
@@ -420,7 +420,7 @@ def init_historical_jobs_table():
     ON historical_jobs(model_number);
 
     CREATE INDEX IF NOT EXISTS idx_hist_jobs_job_type
-    ON historical_jobs(job_type);
+    ON historical_jobs(work_type);
 
     CREATE INDEX IF NOT EXISTS idx_hist_jobs_date
     ON historical_jobs(job_date DESC);

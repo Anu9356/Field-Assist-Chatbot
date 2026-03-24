@@ -30,7 +30,7 @@ def get_job_history(
         query=query,
         equipment_id=filters["equipment_id"],
         model_number=filters["model_number"],
-        job_type=filters["job_type"],
+        work_type=filters["work_type"],
         limit=limit,
         offset=offset
     )
