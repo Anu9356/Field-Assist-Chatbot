@@ -13,6 +13,8 @@ import { ChatInputArea } from '../../features/chat_components/chat_input_area/ch
 import { VoiceStatusBanners } from '../../features/voice_components/voice_status_banners/voice_status_banners';
 import { MicTestModal } from '../../features/voice_components/mic_test_modal/mic_test_modal'; 
 import { VoiceHelpModal } from '../../features/voice_components/voice_help_modal/voice_help_modal'; 
+import { EndChatModal } from '../../features/chat_components/end_chat_modal/end_chat_modal';
+import { useAuth } from '../../context/auth_context';
 
 import styles from './technician_chat.module.css';
 
@@ -39,6 +41,22 @@ export const TechnicianChat = () => {
   
   const [input, setInput] = useState('');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isEndChatOpen, setIsEndChatOpen] = useState(false);
+  const { user } = useAuth();
+  const resolvedUserId = (() => {
+    const direct = Number(user?.id);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+    try {
+      const token = localStorage.getItem('token') || '';
+      const payload = token.split('.')[1];
+      if (!payload) return null;
+      const decoded = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+      const id = Number(decoded?.user_id);
+      return Number.isFinite(id) ? id : null;
+    } catch {
+      return null;
+    }
+  })();
   
   // Logic State
   const [autoSendEnabled, setAutoSendEnabled] = useState(true);
@@ -253,6 +271,7 @@ export const TechnicianChat = () => {
       <ChatSidebar is_mobile_open={isSidebarOpen} on_close={() => setIsSidebarOpen(false)} />
       <MicTestModal isOpen={showMicTest} onClose={() => setShowMicTest(false)} />
       <VoiceHelpModal isOpen={showHelp} onClose={() => setShowHelp(false)} />
+      <EndChatModal isOpen={isEndChatOpen} onClose={() => setIsEndChatOpen(false)} userId={resolvedUserId} />
 
       <div className={styles.contentPanel}>
         
@@ -273,6 +292,7 @@ export const TechnicianChat = () => {
           onToggleVoiceMode={handleToggleVoiceMode}
           onOpenHelp={() => setShowHelp(true)}
           onOpenMicTest={() => setShowMicTest(true)}
+          onEndChat={() => setIsEndChatOpen(true)}
         />
 
         {/* Inline Search */}

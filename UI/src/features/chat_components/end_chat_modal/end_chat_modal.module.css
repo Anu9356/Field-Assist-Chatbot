@@ -1,0 +1,139 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+}
+
+.modal {
+  width: min(720px, 92vw);
+  max-height: 90vh;
+  border-radius: 1rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  padding: 0.9rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid;
+}
+
+.title {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.closeBtn {
+  border: none;
+  background: transparent;
+  padding: 0.35rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.content {
+  padding: 1rem;
+  overflow: auto;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.field label {
+  font-size: 0.8rem;
+  color: #6b7280;
+}
+
+.field input,
+.field select,
+.field textarea {
+  border: 1px solid #e5e7eb;
+  border-radius: 0.6rem;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.85rem;
+  background: #ffffff;
+}
+
+.field textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+
+.info {
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.6rem;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  font-size: 0.82rem;
+  color: #475569;
+}
+
+.error {
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.6rem;
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+  font-size: 0.82rem;
+  color: #991b1b;
+}
+
+.footer {
+  padding: 0.75rem 1rem;
+  border-top: 1px solid;
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.secondaryBtn,
+.primaryBtn {
+  padding: 0.45rem 0.9rem;
+  border-radius: 0.6rem;
+  border: 1px solid #e5e7eb;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.primaryBtn {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #2563eb;
+}
+
+.primaryBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (prefers-color-scheme: dark) {
+  .field label { color: #9ca3af; }
+  .field input,
+  .field select,
+  .field textarea {
+    background: #111827;
+    border-color: #374151;
+    color: #e5e7eb;
+  }
+  .info {
+    background: #0b1220;
+    border-color: #334155;
+    color: #cbd5f5;
+  }
+  .secondaryBtn {
+    background: #111827;
+    color: #e5e7eb;
+    border-color: #374151;
+  }
+}
