@@ -11,6 +11,7 @@ interface ChatHeaderProps {
   onOpenHelp: () => void;
   onOpenMicTest: () => void;
   onEndChat: () => void;
+  onLogout: () => void;
 }
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({ 
@@ -20,6 +21,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onOpenHelp, 
   onOpenMicTest,
   onEndChat,
+  onLogout,
 }) => {
   const { browserInfo, volume, setVolume, rate, setRate, autoPlay, setAutoPlay } = use_voice();
   const [showSettings, setShowSettings] = useState(false);
@@ -50,7 +52,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
       </div>
       
       <div className="flex items-center gap-3">
-         <button className={clsx(styles.logoutBtn, "text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20")}>
+         <button onClick={onLogout} className={clsx(styles.logoutBtn, "text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20")}>
            Logout
          </button>
          <button onClick={onEndChat} className={clsx(styles.endChatBtn, "text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700")}>

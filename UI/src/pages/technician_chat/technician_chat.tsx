@@ -15,11 +15,13 @@ import { MicTestModal } from '../../features/voice_components/mic_test_modal/mic
 import { VoiceHelpModal } from '../../features/voice_components/voice_help_modal/voice_help_modal'; 
 import { EndChatModal } from '../../features/chat_components/end_chat_modal/end_chat_modal';
 import { useAuth } from '../../context/auth_context';
+import { useNavigate } from 'react-router-dom';
 
 import styles from './technician_chat.module.css';
 
 export const TechnicianChat = () => {
   const { 
+    sessions,
     messages, 
     is_thinking, 
     send_message, 
@@ -30,7 +32,9 @@ export const TechnicianChat = () => {
     clear_search,
     search_results,
     is_searching,
-    open_message
+    open_message,
+    current_session_id,
+    refresh_sessions
   } = use_chat();
   const { 
     transcript, is_listening, stop_listening, start_listening, reset_transcript,
@@ -42,7 +46,8 @@ export const TechnicianChat = () => {
   const [input, setInput] = useState('');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isEndChatOpen, setIsEndChatOpen] = useState(false);
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const resolvedUserId = (() => {
     const direct = Number(user?.id);
     if (Number.isFinite(direct) && direct > 0) return direct;
@@ -106,7 +111,11 @@ export const TechnicianChat = () => {
 
   const handleExitVoiceMode = () => { playAudioCue('stop'); setIsContinuousMode(false); stop_listening(); };
 
+  const currentSessionStatus = sessions.find(s => s.id === current_session_id)?.status;
+  const isReadOnly = currentSessionStatus === 'completed' || currentSessionStatus === 'escalated';
+
   const handleToggleVoiceMode = (enable: boolean) => {
+    if (isReadOnly) return;
     setVoiceError(null);
     if (enable) {
       if (!browserInfo.supportsVoice) { playAudioCue('error'); return setVoiceError("Not supported."); }
@@ -121,6 +130,7 @@ export const TechnicianChat = () => {
   };
 
   const handleMicClick = () => {
+    if (isReadOnly) return;
     setVoiceError(null);
     if (!browserInfo.supportsVoice) return setVoiceError("Browser not supported.");
     if (is_listening) { playAudioCue('stop'); stop_listening(); } 
@@ -128,6 +138,7 @@ export const TechnicianChat = () => {
   };
 
   const handleSendMessage = async () => {
+    if (isReadOnly) return;
     if (!input.trim()) return;
     
     // Mute the success chime if the user is just typing in text mode
@@ -271,7 +282,7 @@ export const TechnicianChat = () => {
       <ChatSidebar is_mobile_open={isSidebarOpen} on_close={() => setIsSidebarOpen(false)} />
       <MicTestModal isOpen={showMicTest} onClose={() => setShowMicTest(false)} />
       <VoiceHelpModal isOpen={showHelp} onClose={() => setShowHelp(false)} />
-      <EndChatModal isOpen={isEndChatOpen} onClose={() => setIsEndChatOpen(false)} userId={resolvedUserId} />
+      <EndChatModal isOpen={isEndChatOpen} onClose={() => setIsEndChatOpen(false)} userId={resolvedUserId} sessionId={current_session_id} onSaved={refresh_sessions} />
 
       <div className={styles.contentPanel}>
         
@@ -293,7 +304,14 @@ export const TechnicianChat = () => {
           onOpenHelp={() => setShowHelp(true)}
           onOpenMicTest={() => setShowMicTest(true)}
           onEndChat={() => setIsEndChatOpen(true)}
+          onLogout={() => { logout(); navigate('/login'); }}
         />
+
+        {isReadOnly && (
+          <div className={styles.readOnlyBanner}>
+            This session is read-only. Start a new chat to continue.
+          </div>
+        )}
 
         {/* Inline Search */}
         <div className={styles.inlineSearch}>
@@ -363,6 +381,7 @@ export const TechnicianChat = () => {
           onCancelCountdown={() => setCountdown(null)}
           voiceError={voiceError}
           onClearError={() => setVoiceError(null)}
+          readOnly={isReadOnly}
         />
       </div>
       <SourceViewer />

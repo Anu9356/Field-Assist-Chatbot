@@ -6,7 +6,6 @@ from job_history.job_search import search_job_history
 from job_history.llm_query_parser import extract_filters_with_llm
 from auth.dependencies import get_current_user
 from metadata.db import _conn
-# from auth.dependencies import get_current_user
 from datetime import datetime
 router = APIRouter()
 
@@ -15,18 +14,48 @@ router = APIRouter()
 @router.post("/historical-jobs/ingest/{session_id}")
 async def ingest_jobs(
     session_id: str,
-    body: dict = Body(...),          # ← this is what makes Swagger show the body field
+    body: dict = Body(...),
     user=Depends(get_current_user),
 ):
-    # Required fields
-    required = ["work_order_id", "equipment_id", "job_date"]
+    status = (body.get("work_order_status") or "").lower()
+    status_map = {
+        "open": "Open",
+        "inprogress": "In Progress",
+        "in_progress": "In Progress",
+        "closed": "Completed",
+        "escalated": "Escalated",
+    }
+    chat_status_map = {
+        "open": "open",
+        "inprogress": "inprogress",
+        "in_progress": "inprogress",
+        "closed": "completed",
+        "escalated": "escalated",
+    }
+    normalized_status = status_map.get(status, None)
+    chat_status = chat_status_map.get(status, None)
+    requires_details = status in {"closed", "escalated"}
+
+    required = ["work_order_id", "equipment_id"]
+    if requires_details:
+        required += [
+            "model_number",
+            "work_type",
+            "job_date",
+            "issues_encountered",
+            "resolution_summary",
+            "user_notes",
+            "outcome",
+        ]
+
     missing = [f for f in required if not body.get(f)]
     if missing:
         raise HTTPException(status_code=422, detail=f"Missing required fields: {missing}")
 
     # Parse and validate job_date
+    job_date_raw = body.get("job_date") or datetime.utcnow().isoformat()
     try:
-        job_date = datetime.fromisoformat(str(body["job_date"]))
+        job_date = datetime.fromisoformat(str(job_date_raw))
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid job_date format. Expected ISO 8601.")
 
@@ -40,13 +69,15 @@ async def ingest_jobs(
         "issues_encountered": body.get("issues_encountered"),
         "resolution_summary": body.get("resolution_summary"),
         "outcome":            body.get("outcome"),
-        "work_order_status":  body.get("work_order_status"),
+        "work_order_status":  normalized_status,
+        "chat_status":        chat_status,
     }
 
     result = ingest_historical_jobs(job, session_id, user)
     return result
 
 
+#n8n api
 @router.get("/jobs/history")
 def get_job_history(
     query: str,

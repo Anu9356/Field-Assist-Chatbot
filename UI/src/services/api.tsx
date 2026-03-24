@@ -39,6 +39,7 @@ interface ApiService {
   // Field Assist (DB tool)
   getFieldAssistWorkOrders(userId: number): Promise<{ count: number; work_orders: Array<{ work_order_id: string; title: string; work_type: string }> }>;
   getFieldAssistEquipment(workOrderId: string): Promise<{ equipment_id: string; equipment_name: string; model: string }>;
+  ingestHistoricalJob(sessionId: string, payload: Record<string, any>): Promise<any>;
 }
 
 const normalizeSession = (session: any): ChatSession => {
@@ -46,6 +47,7 @@ const normalizeSession = (session: any): ChatSession => {
     id: session?.id ?? session?.session_id ?? session?.sessionId ?? '',
     title: session?.title ?? 'New Chat',
     created_at: session?.created_at ?? session?.updated_at ?? new Date().toISOString(),
+    status: session?.status ?? session?.chat_status ?? null,
   };
 };
 
@@ -270,6 +272,14 @@ class RealApiClient implements ApiService {
     return res as { equipment_id: string; equipment_name: string; model: string };
   }
 
+  async ingestHistoricalJob(sessionId: string, payload: Record<string, any>) {
+    const res = await this.request<any>(`/historical-jobs/ingest/${encodeURIComponent(sessionId)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res;
+  }
+
   // --- PLACEHOLDERS (Session mgmt if not ready on backend) ---
   async getSessions() { 
     const sessions = await this.request<any[]>('/chat/list');
@@ -339,6 +349,7 @@ class MockApiClient implements ApiService {
   async updateWorkOrderStatus() { return {} as any; }
   async getFieldAssistWorkOrders() { return { count: 0, work_orders: [] }; }
   async getFieldAssistEquipment() { return {} as any; }
+  async ingestHistoricalJob() { return {}; }
 }
 
 export const api = USE_MOCK_API ? new MockApiClient() : new RealApiClient();

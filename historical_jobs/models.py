@@ -10,7 +10,7 @@ class HistoricalJob(BaseModel):
     model_number: Optional[str] = None
     work_type: Optional[str] = None
 
-    job_date: datetime
+    job_date: Optional[datetime] = None
 
     user_notes: Optional[str] = None
 
@@ -18,6 +18,7 @@ class HistoricalJob(BaseModel):
     resolution_summary: Optional[str] = None
 
     outcome: Optional[str] = None
+    work_order_status: Optional[str] = None
 
 
 class HistoricalJobBatch(BaseModel):

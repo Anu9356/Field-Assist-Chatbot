@@ -103,11 +103,13 @@ def init_extended_schema():
     title TEXT,
     summary TEXT,
     work_order_id TEXT NULL,
+    status TEXT DEFAULT 'open',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     expires_at TIMESTAMPTZ
 );
     ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS work_order_id TEXT;
+    ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS status TEXT;
     """
     ddl_chat_sessions_context = """
 ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
@@ -317,7 +319,7 @@ def init_field_assist_schema():
         title           TEXT NOT NULL,
         work_type       TEXT NOT NULL REFERENCES work_order_types(type_code),
         status          TEXT NOT NULL DEFAULT 'Open'
-                            CHECK (status IN ('Open','In Progress','Completed','Cancelled')),
+                            CHECK (status IN ('Open','In Progress','Completed','Cancelled','Escalated')),
         priority        TEXT NOT NULL DEFAULT 'Normal'
                             CHECK (priority IN ('Low','Normal','High','Critical')),
         location_id     TEXT NOT NULL REFERENCES locations(location_id)           ON DELETE RESTRICT,
@@ -351,6 +353,23 @@ def init_field_assist_schema():
     CREATE INDEX IF NOT EXISTS idx_wo_status     ON work_orders(status);
     CREATE INDEX IF NOT EXISTS idx_wo_sched_date ON work_orders(scheduled_date);
     """
+    ddl_work_orders_alter = """
+    DO $$
+    BEGIN
+        IF EXISTS (
+            SELECT 1
+            FROM pg_constraint
+            WHERE conname = 'work_orders_status_check'
+        ) THEN
+            ALTER TABLE work_orders DROP CONSTRAINT work_orders_status_check;
+        END IF;
+        ALTER TABLE work_orders
+            ADD CONSTRAINT work_orders_status_check
+            CHECK (status IN ('Open','In Progress','Completed','Cancelled','Escalated'));
+    EXCEPTION WHEN undefined_table THEN
+        NULL;
+    END$$;
+    """
 
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -364,6 +383,7 @@ def init_field_assist_schema():
             cur.execute(ddl_inventory)
             cur.execute(ddl_procedure_materials)
             cur.execute(ddl_work_orders)
+            cur.execute(ddl_work_orders_alter)
         conn.commit()
     logger.info("field_assist tables ensured")
 
