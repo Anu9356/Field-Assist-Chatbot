@@ -108,11 +108,22 @@ class RealApiClient implements ApiService {
       body: JSON.stringify({ query: text })
     });
 
+    const dbResponseRaw = data.db_response;
+    const dbResponseText = dbResponseRaw
+      ? (typeof dbResponseRaw === 'string'
+        ? dbResponseRaw
+        : JSON.stringify(dbResponseRaw, null, 2))
+      : '';
+    const answerText = data.answer ?? '';
+    const combinedContent = dbResponseText
+      ? `${dbResponseText}\n\n${answerText}`
+      : answerText;
+
     const aiMessage: Message = {
       id: Date.now().toString(),
       server_id: undefined,
       role: 'ai',
-      content: data.answer,
+      content: combinedContent,
       timestamp: new Date().toISOString(),
       confidence_score: data.confidence_score,
       visual: data.visual ?? null,
