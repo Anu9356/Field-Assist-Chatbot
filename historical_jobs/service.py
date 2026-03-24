@@ -3,42 +3,46 @@ from psycopg2.extras import execute_values
 from metadata.db import _conn
 
 
-def insert_jobs_bulk(jobs: List[dict]):
+def insert_jobs_bulk(job: dict, session_id: str, user):   # ← `jobs: List[dict]` → `job: dict`
+    user_id = user.get("user_id")
 
-    query = """
+    insert_query = """
     INSERT INTO historical_jobs (
-        job_id,
-        equipment_id,
-        model_number,
-        job_type,
-        job_date,
-        technician_name,
-        technician_email,
-        issues_encountered,
-        resolution_summary,
-        technician_notes,
-        outcome
+        work_order_id, equipment_id, model_number, work_type,
+        job_date, issues_encountered, resolution_summary, user_notes, outcome
     )
-    VALUES %s
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
     """
 
-    values = [
-        (
-            j["job_id"],
-            j["equipment_id"],
-            j.get("model_number"),
-            j.get("job_type"),
-            j["job_date"],
-            j.get("technician_name"),
-            j.get("technician_email"),
-            j.get("issues_encountered"),
-            j.get("resolution_summary"),
-            j.get("technician_notes"),
-            j.get("outcome"),
-        )
-        for j in jobs
-    ]
+    update_query = """
+    UPDATE chat_sessions
+    SET work_order_id = %s
+    WHERE id = %s
+    """
+
+    update_work_order_query = """
+    UPDATE work_orders
+    SET status = %s,
+        updated_at = NOW()
+    WHERE work_order_id = %s
+    """
+
+    values = (
+        job["work_order_id"],
+        job["equipment_id"],
+        job.get("model_number"),
+        job.get("work_type"),
+        job["job_date"],
+        job.get("issues_encountered"),
+        job.get("resolution_summary"),
+        job.get("user_notes"),
+        job.get("outcome"),
+            
+    )
 
     with _conn() as conn:
         with conn.cursor() as cur:
-            execute_values(cur, query, values, page_size=1000)
+            cur.execute(insert_query, values)                              # ← single row insert
+            cur.execute(update_query, (job["work_order_id"], session_id)) # ← update chat session
+            if job.get("work_order_status"):
+                  cur.execute(update_work_order_query, (job["work_order_status"], job["work_order_id"]))
