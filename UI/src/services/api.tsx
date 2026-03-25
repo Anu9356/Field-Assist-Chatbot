@@ -39,6 +39,7 @@ interface ApiService {
   // Field Assist (DB tool)
   getFieldAssistWorkOrders(userId: number): Promise<{ count: number; work_orders: Array<{ work_order_id: string; title: string; work_type: string }> }>;
   getFieldAssistEquipment(workOrderId: string): Promise<{ equipment_id: string; equipment_name: string; model: string }>;
+  getWorkOrderHistory(workOrderId: string): Promise<any>;
   ingestHistoricalJob(sessionId: string, payload: Record<string, any>): Promise<any>;
 }
 
@@ -48,6 +49,7 @@ const normalizeSession = (session: any): ChatSession => {
     title: session?.title ?? 'New Chat',
     created_at: session?.created_at ?? session?.updated_at ?? new Date().toISOString(),
     status: session?.status ?? session?.chat_status ?? null,
+    work_order_id: session?.work_order_id ?? null,
   };
 };
 
@@ -119,11 +121,33 @@ class RealApiClient implements ApiService {
     });
 
     const dbResponseRaw = data.db_response;
-    const dbResponseText = dbResponseRaw
-      ? (typeof dbResponseRaw === 'string'
-        ? dbResponseRaw
-        : JSON.stringify(dbResponseRaw, null, 2))
-      : '';
+    const formatDbResponse = (val: any): string => {
+      if (!val) return '';
+      if (typeof val === 'string') return val;
+      if (Array.isArray(val)) {
+        const outputs = val
+          .map((item) => {
+            if (typeof item === 'string') return item;
+            if (item && typeof item === 'object') {
+              if (typeof item.output === 'string') return item.output;
+              if (typeof item.message === 'string') return item.message;
+              if (typeof item.error === 'string') return item.error;
+            }
+            return '';
+          })
+          .filter(Boolean);
+        if (outputs.length) return outputs.join('\n\n');
+        return JSON.stringify(val, null, 2);
+      }
+      if (typeof val === 'object') {
+        if (typeof val.output === 'string') return val.output;
+        if (typeof val.message === 'string') return val.message;
+        if (typeof val.error === 'string') return val.error;
+        return JSON.stringify(val, null, 2);
+      }
+      return String(val);
+    };
+    const dbResponseText = formatDbResponse(dbResponseRaw);
     const answerText = data.answer ?? '';
     const combinedContent = dbResponseText
       ? `${dbResponseText}\n\n${answerText}`
@@ -272,6 +296,11 @@ class RealApiClient implements ApiService {
     return res as { equipment_id: string; equipment_name: string; model: string };
   }
 
+  async getWorkOrderHistory(workOrderId: string) {
+    const res = await this.request<any>(`/field-assist/work-order-history?work_order_id=${encodeURIComponent(workOrderId)}`);
+    return res;
+  }
+
   async ingestHistoricalJob(sessionId: string, payload: Record<string, any>) {
     const res = await this.request<any>(`/historical-jobs/ingest/${encodeURIComponent(sessionId)}`, {
       method: 'POST',
@@ -349,6 +378,7 @@ class MockApiClient implements ApiService {
   async updateWorkOrderStatus() { return {} as any; }
   async getFieldAssistWorkOrders() { return { count: 0, work_orders: [] }; }
   async getFieldAssistEquipment() { return {} as any; }
+  async getWorkOrderHistory() { return {}; }
   async ingestHistoricalJob() { return {}; }
 }
 
