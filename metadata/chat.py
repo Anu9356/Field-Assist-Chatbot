@@ -43,13 +43,13 @@ def get_full_chat_history(session_id: str):
 def list_active_sessions(user_id: str = None):
     if user_id:
         q = """
-        SELECT id, title, updated_at, status FROM chat_sessions
+        SELECT id, title, updated_at, status, work_order_id FROM chat_sessions
         WHERE user_id::text = %s 
         ORDER BY updated_at DESC;
         """
         params = (str(user_id),)
     else:
-        q = "SELECT id, title, updated_at, status FROM chat_sessions ORDER BY updated_at DESC;"
+        q = "SELECT id, title, updated_at, status, work_order_id FROM chat_sessions ORDER BY updated_at DESC;"
         params = ()
 
     with _conn() as conn:
@@ -59,7 +59,7 @@ def list_active_sessions(user_id: str = None):
 
 def list_user_sessions(user_id: str):
     q = """
-    SELECT id, title, updated_at, status
+    SELECT id, title, updated_at, status, work_order_id
     FROM chat_sessions
     WHERE user_id::text = %s
     ORDER BY updated_at DESC;
@@ -72,7 +72,7 @@ def list_user_sessions(user_id: str):
 
 def list_guest_sessions(guest_id: str):
     q = """
-    SELECT id, title, updated_at, status
+    SELECT id, title, updated_at, status, work_order_id
     FROM chat_sessions
     WHERE guest_id = %s
     ORDER BY updated_at DESC;

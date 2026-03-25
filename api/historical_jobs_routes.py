@@ -159,3 +159,111 @@ def get_equipment(
         )
 
     return dict(zip(cols, row))
+
+
+@router.get("/field-assist/work-order-history")
+def get_work_order_history(
+    work_order_id: str = Query(..., description="Work order ID e.g. WO2"),
+    user=Depends(get_current_user),
+):
+    """
+    Cross-user history: returns all chat sessions + messages for a work order,
+    along with historical_jobs records, if the requester is the current assignee
+    or an admin.
+    """
+    role = user.get("role")
+    user_id = user.get("user_id")
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            # Verify access (assignee or admin)
+            cur.execute("""
+                SELECT assignee_id
+                FROM work_orders
+                WHERE work_order_id = %s
+            """, (work_order_id.upper(),))
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail=f"Work order not found: {work_order_id}")
+            assignee_id = row[0]
+
+            if role != "admin" and (assignee_id is None or int(assignee_id) != int(user_id)):
+                raise HTTPException(status_code=403, detail="Not authorized to view this work order history")
+
+            # Fetch chat sessions linked to this work order
+            cur.execute("""
+                SELECT id, title, status, created_at, updated_at
+                FROM chat_sessions
+                WHERE work_order_id = %s
+                ORDER BY updated_at DESC
+            """, (work_order_id.upper(),))
+            sessions = cur.fetchall()
+
+            # Fetch messages for each session
+            session_history = []
+            for s in sessions:
+                session_id = s[0]
+                cur.execute("""
+                    SELECT id, role, content, created_at
+                    FROM chat_messages
+                    WHERE session_id = %s
+                    ORDER BY created_at ASC
+                """, (session_id,))
+                messages = cur.fetchall()
+                session_history.append({
+                    "session_id": str(session_id),
+                    "title": s[1],
+                    "status": s[2],
+                    "created_at": s[3],
+                    "updated_at": s[4],
+                    "messages": [
+                        {
+                            "id": m[0],
+                            "role": m[1],
+                            "content": m[2],
+                            "created_at": m[3],
+                        }
+                        for m in messages
+                    ],
+                })
+
+            # Fetch historical jobs for this work order
+            cur.execute("""
+                SELECT
+                    id,
+                    work_order_id,
+                    equipment_id,
+                    model_number,
+                    work_type,
+                    job_date,
+                    issues_encountered,
+                    resolution_summary,
+                    user_notes,
+                    outcome,
+                    created_at
+                FROM historical_jobs
+                WHERE work_order_id = %s
+                ORDER BY created_at DESC
+            """, (work_order_id.upper(),))
+            jobs = cur.fetchall()
+
+    return {
+        "work_order_id": work_order_id.upper(),
+        "sessions": session_history,
+        "historical_jobs": [
+            {
+                "id": j[0],
+                "work_order_id": j[1],
+                "equipment_id": j[2],
+                "model_number": j[3],
+                "work_type": j[4],
+                "job_date": j[5],
+                "issues_encountered": j[6],
+                "resolution_summary": j[7],
+                "user_notes": j[8],
+                "outcome": j[9],
+                "created_at": j[10],
+            }
+            for j in jobs
+        ],
+    }
