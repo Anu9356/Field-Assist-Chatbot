@@ -43,13 +43,13 @@ def get_full_chat_history(session_id: str):
 def list_active_sessions(user_id: str = None):
     if user_id:
         q = """
-        SELECT id, title, updated_at FROM chat_sessions
-        WHERE user_id = %s 
+        SELECT id, title, updated_at, status, work_order_id FROM chat_sessions
+        WHERE user_id::text = %s 
         ORDER BY updated_at DESC;
         """
-        params = (user_id,)
+        params = (str(user_id),)
     else:
-        q = "SELECT id, title, updated_at FROM chat_sessions ORDER BY updated_at DESC;"
+        q = "SELECT id, title, updated_at, status, work_order_id FROM chat_sessions ORDER BY updated_at DESC;"
         params = ()
 
     with _conn() as conn:
@@ -59,20 +59,20 @@ def list_active_sessions(user_id: str = None):
 
 def list_user_sessions(user_id: str):
     q = """
-    SELECT id, title, updated_at
+    SELECT id, title, updated_at, status, work_order_id
     FROM chat_sessions
-    WHERE user_id = %s
+    WHERE user_id::text = %s
     ORDER BY updated_at DESC;
     """
 
     with _conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(q, (user_id,))
+            cur.execute(q, (str(user_id),))
             return cur.fetchall() or []
 
 def list_guest_sessions(guest_id: str):
     q = """
-    SELECT id, title, updated_at
+    SELECT id, title, updated_at, status, work_order_id
     FROM chat_sessions
     WHERE guest_id = %s
     ORDER BY updated_at DESC;
@@ -99,7 +99,7 @@ def attach_guest_sessions_to_user(guest_id: str, user_id: str):
 
 def _session_owner_clause(user_id=None, guest_id=None, table_alias="s"):
     if user_id is not None:
-        return f"{table_alias}.user_id = %s", [user_id]
+        return f"{table_alias}.user_id::text = %s", [str(user_id)]
     return f"{table_alias}.guest_id = %s", [guest_id]
 
 
@@ -259,4 +259,24 @@ def get_session_context(session_id: str) -> dict:
                 "updated_at": session[6].isoformat() if session[6] else None,
                 "messages":   messages,
             }
+
+def get_chat_session_status(session_id: str):
+    q = "SELECT status FROM chat_sessions WHERE id = %s;"
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q, (session_id,))
+            row = cur.fetchone()
+            return row[0] if row else None
+
+def update_chat_session_status(session_id: str, status: str):
+    q = """
+    UPDATE chat_sessions
+    SET status = %s,
+        updated_at = NOW()
+    WHERE id = %s;
+    """
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(q, (status, session_id))
+            return cur.rowcount
         

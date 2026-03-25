@@ -8,7 +8,10 @@ from urllib.parse import unquote_plus
 from typing import List, Optional, Dict
 import re
 from datetime import datetime
-
+from job_history.job_embedder import embed_job
+from job_history.job_hasher import generate_job_hash  
+from retrieval.job_vector_store import upsert_job_vectors
+from retrieval.job_formatter import format_job_for_qdrant
 import nltk
 from fastapi import FastAPI, Request, HTTPException, BackgroundTasks, Query, UploadFile, File, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -46,6 +49,7 @@ from metadata.postgres_client import (
     delete_document,
     delete_by_object_key,
     init_extended_schema,
+    init_field_assist_schema,
     init_user_table,
     create_chat_session,
     list_active_sessions,
@@ -59,6 +63,8 @@ from metadata.postgres_client import (
     list_bookmarks,
     delete_bookmark,
     init_diagram_index,               # EPIC-04: diagram index table
+    init_historical_jobs_table,
+    get_chat_session_status,
 )
 
 from metadata.chat import (
@@ -76,6 +82,12 @@ from rag.rag_chain import rag_answer,rag_answer_with_memory
 from auth.dependencies import get_current_user
 from api.auth_routes import router as auth_router
 
+from api.work_order_upload import router as admin_router
+
+from api.historical_jobs_routes import router as historical_jobs_router
+
+
+
 
 logging.basicConfig(level=logging.INFO)
 startup_logger = logging.getLogger("startup")
@@ -86,6 +98,9 @@ HIGHLIGHT_PREFIX = os.getenv("HIGHLIGHT_PREFIX", "highlights/")
 
 app = FastAPI(title="Field Assist RAG API", version="1.0.0")
 app.include_router(auth_router)
+
+app.include_router(admin_router)
+app.include_router(historical_jobs_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -451,6 +466,8 @@ def startup():
     init_event_tables()
     init_extended_schema()
     init_user_table()
+    init_field_assist_schema()
+    init_historical_jobs_table()
     init_diagram_index()               # EPIC-04: diagram index table
     ensure_collection()
     ensure_bucket(MINIO_BUCKET)
@@ -751,19 +768,29 @@ def query_rag(
     user=Depends(get_current_user),
     debug: bool = Query(False, description="Return full response when true")
 ):
-    full = rag_answer_with_memory(req.query, session_id)
+    user_id = user.get("user_id")
+    session_status = (get_chat_session_status(session_id) or "").lower()
+    if session_status in {"completed", "escalated", "closed"}:
+        raise HTTPException(
+            status_code=403,
+            detail="This chat session is read-only. Start a new chat to continue."
+        )
+    full = rag_answer_with_memory(req.query, session_id, str(user_id) if user_id is not None else None)
 
     n8n_payload = {
-        "name_of_technician": "Anubhav Dhage",
-        "technician_id": "TC001",
-        "task_id": "TASK1",
+        "name_of_technician": user.get("name"),
+        "technician_id": user.get("user_id"),
+        # "task_id": "TASK1",
         "session_id": session_id,
-        "task_name": "handling sf6 gas",
-        "task_description": "this task contains handling the sf6 gas and the corresponding equipment by going to the location",
-        "location": "pune",
+        # "task_name": "handling sf6 gas",
+        # "task_description": "this task contains handling the sf6 gas and the corresponding equipment by going to the location",
+        "location": "Pune",
+        "user_email": user.get("email"),
+        "user_role": user.get("role"),
 
         "query": req.query,
         "answer": full.get("answer"),
+        "db_response": full.get("db_response"),
 
         "confidence_score": full.get("confidence_score", 0),
         "confidence_label": full.get("confidence_label", "LOW"),
@@ -810,6 +837,7 @@ def query_rag(
     timing = full.get("timing") or {}
     return {
         "answer": full.get("answer"),
+        "db_response": full.get("db_response"),
         "confidence_score": full.get("confidence_score"),
         "confidence_label": full.get("confidence_label"),
         "confidence_reason": full.get("confidence_reason"),

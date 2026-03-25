@@ -4,7 +4,9 @@
 from .schema import (
     init_metadata_table,
     init_event_tables,
-    init_extended_schema
+    init_extended_schema,
+    init_field_assist_schema,
+    init_historical_jobs_table
 )
 
 # Re-export from chunks
@@ -52,6 +54,8 @@ from .chat import (
     delete_chat_session,
     search_chat_messages,
     update_chat_title,
+    get_chat_session_status,
+    update_chat_session_status,
 )
 
 # Re-export from bookmarks
@@ -76,4 +80,8 @@ from .diagram_store import (
     upsert_diagram_page,
     search_diagram_pages,
     get_all_diagram_pages_for_document,
+)
+
+from .upsert_work_orders import (
+    upsert_work_orders,
 )

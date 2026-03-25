@@ -58,6 +58,8 @@ export interface ChatSession {
   id: string;
   title: string;
   created_at: string; // ISO String
+  status?: string | null;
+  work_order_id?: string | null;
 }
 
 export interface Bookmark {
