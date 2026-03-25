@@ -10,6 +10,8 @@ interface ChatHeaderProps {
   onToggleVoiceMode: (enable: boolean) => void;
   onOpenHelp: () => void;
   onOpenMicTest: () => void;
+  onEndChat: () => void;
+  onLogout: () => void;
 }
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({ 
@@ -17,7 +19,9 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   isContinuousMode, 
   onToggleVoiceMode, 
   onOpenHelp, 
-  onOpenMicTest 
+  onOpenMicTest,
+  onEndChat,
+  onLogout,
 }) => {
   const { browserInfo, volume, setVolume, rate, setRate, autoPlay, setAutoPlay } = use_voice();
   const [showSettings, setShowSettings] = useState(false);
@@ -48,6 +52,12 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
       </div>
       
       <div className="flex items-center gap-3">
+         <button onClick={onLogout} className={clsx(styles.logoutBtn, "text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20")}>
+           Logout
+         </button>
+         <button onClick={onEndChat} className={clsx(styles.endChatBtn, "text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700")}>
+           End Chat
+         </button>
          {/* Mode Switcher */}
          <div className={clsx(styles.modeSwitcher, "bg-gray-100 dark:bg-gray-700 border border-gray-200 dark:border-gray-600", !browserInfo.supportsVoice && "opacity-50 cursor-not-allowed")}>
            <div className={clsx(styles.modeGlider, isContinuousMode && styles.gliderRight, "bg-white dark:bg-gray-600 shadow-sm")} />

@@ -74,6 +74,24 @@
   border-bottom: 1px solid rgba(0,0,0,0.06);
 }
 
+.readOnlyBanner {
+  margin: 0.75rem 1rem 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.6rem;
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.85rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  .readOnlyBanner {
+    background: #3f2a00;
+    border-color: #f59e0b;
+    color: #fcd34d;
+  }
+}
+
 .inlineSearchRow {
   display: flex;
   gap: 0.5rem;

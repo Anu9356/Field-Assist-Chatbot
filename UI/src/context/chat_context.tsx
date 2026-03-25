@@ -36,6 +36,7 @@ interface ChatContextType {
   clear_pending_scroll: () => void;
   clear_highlight: () => void;
   clear_all_bookmarks: () => Promise<void>;
+  refresh_sessions: () => Promise<void>;
   
   // Citations
   viewing_citation: Citation | null;
@@ -110,6 +111,19 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
     } catch (err) {
       console.error(err);
       setToast({ msg: "Could not create session", type: 'error' });
+    }
+  };
+
+  const refresh_sessions = async () => {
+    try {
+      const data = await api.getSessions();
+      setSessions(data);
+      if (current_session_id && data.some(s => s.id === current_session_id)) {
+        return;
+      }
+      if (data.length > 0) setCurrentSessionId(data[0].id);
+    } catch (err) {
+      console.error("Failed to refresh sessions", err);
     }
   };
 
@@ -396,6 +410,7 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
       clear_pending_scroll,
       clear_highlight,
       clear_all_bookmarks,
+      refresh_sessions,
       
       // Citation State
       viewing_citation, 

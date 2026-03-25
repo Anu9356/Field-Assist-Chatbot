@@ -1,4 +1,4 @@
-import type { ChatSession, Message, ChatResponse, Document, Bookmark, SearchResult } from '../types/index';
+import type { ChatSession, Message, ChatResponse, Document, Bookmark, SearchResult, WorkOrder } from '../types/index';
 
 // --- CONFIGURATION ---
 // Ensure this matches your running FastAPI URL
@@ -31,6 +31,16 @@ interface ApiService {
   deleteDocument(id: string): Promise<void>;
   updateDocument(id: string, updates: Partial<Document>): Promise<Document>;
   getDocumentViewUrl(id: string): Promise<string>;
+
+  // Work Orders
+  listWorkOrders(params?: { location?: string; status?: string; limit?: number; offset?: number }): Promise<{ results: WorkOrder[]; count: number }>;
+  updateWorkOrderStatus(workOrderId: string, status: string): Promise<WorkOrder>;
+
+  // Field Assist (DB tool)
+  getFieldAssistWorkOrders(userId: number): Promise<{ count: number; work_orders: Array<{ work_order_id: string; title: string; work_type: string }> }>;
+  getFieldAssistEquipment(workOrderId: string): Promise<{ equipment_id: string; equipment_name: string; model: string }>;
+  getWorkOrderHistory(workOrderId: string): Promise<any>;
+  ingestHistoricalJob(sessionId: string, payload: Record<string, any>): Promise<any>;
 }
 
 const normalizeSession = (session: any): ChatSession => {
@@ -38,6 +48,8 @@ const normalizeSession = (session: any): ChatSession => {
     id: session?.id ?? session?.session_id ?? session?.sessionId ?? '',
     title: session?.title ?? 'New Chat',
     created_at: session?.created_at ?? session?.updated_at ?? new Date().toISOString(),
+    status: session?.status ?? session?.chat_status ?? null,
+    work_order_id: session?.work_order_id ?? null,
   };
 };
 
@@ -108,11 +120,44 @@ class RealApiClient implements ApiService {
       body: JSON.stringify({ query: text })
     });
 
+    const dbResponseRaw = data.db_response;
+    const formatDbResponse = (val: any): string => {
+      if (!val) return '';
+      if (typeof val === 'string') return val;
+      if (Array.isArray(val)) {
+        const outputs = val
+          .map((item) => {
+            if (typeof item === 'string') return item;
+            if (item && typeof item === 'object') {
+              if (typeof item.output === 'string') return item.output;
+              if (typeof item.message === 'string') return item.message;
+              if (typeof item.error === 'string') return item.error;
+            }
+            return '';
+          })
+          .filter(Boolean);
+        if (outputs.length) return outputs.join('\n\n');
+        return JSON.stringify(val, null, 2);
+      }
+      if (typeof val === 'object') {
+        if (typeof val.output === 'string') return val.output;
+        if (typeof val.message === 'string') return val.message;
+        if (typeof val.error === 'string') return val.error;
+        return JSON.stringify(val, null, 2);
+      }
+      return String(val);
+    };
+    const dbResponseText = formatDbResponse(dbResponseRaw);
+    const answerText = data.answer ?? '';
+    const combinedContent = dbResponseText
+      ? `${dbResponseText}\n\n${answerText}`
+      : answerText;
+
     const aiMessage: Message = {
       id: Date.now().toString(),
       server_id: undefined,
       role: 'ai',
-      content: data.answer,
+      content: combinedContent,
       timestamp: new Date().toISOString(),
       confidence_score: data.confidence_score,
       visual: data.visual ?? null,
@@ -221,6 +266,49 @@ class RealApiClient implements ApiService {
     return `${API_BASE_URL}/documents/${id}/view`;
   }
 
+  // --- WORK ORDERS ---
+  async listWorkOrders(params: { location?: string; status?: string; limit?: number; offset?: number } = {}) {
+    const qs = new URLSearchParams();
+    if (params.location) qs.set('location', params.location);
+    if (params.status) qs.set('status', params.status);
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.offset) qs.set('offset', String(params.offset));
+    const res = await this.request<any>(`/work-orders?${qs.toString()}`);
+    return { results: res?.results || [], count: res?.count ?? 0 };
+  }
+
+  async updateWorkOrderStatus(workOrderId: string, status: string): Promise<WorkOrder> {
+    const res = await this.request<any>(`/work-orders/${encodeURIComponent(workOrderId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    return res as WorkOrder;
+  }
+
+  // --- FIELD ASSIST ---
+  async getFieldAssistWorkOrders(userId: number) {
+    const res = await this.request<any>(`/field-assist/work-orders?user_id=${encodeURIComponent(String(userId))}`);
+    return res as { count: number; work_orders: Array<{ work_order_id: string; title: string; work_type: string }> };
+  }
+
+  async getFieldAssistEquipment(workOrderId: string) {
+    const res = await this.request<any>(`/field-assist/equipment?work_order_id=${encodeURIComponent(workOrderId)}`);
+    return res as { equipment_id: string; equipment_name: string; model: string };
+  }
+
+  async getWorkOrderHistory(workOrderId: string) {
+    const res = await this.request<any>(`/field-assist/work-order-history?work_order_id=${encodeURIComponent(workOrderId)}`);
+    return res;
+  }
+
+  async ingestHistoricalJob(sessionId: string, payload: Record<string, any>) {
+    const res = await this.request<any>(`/historical-jobs/ingest/${encodeURIComponent(sessionId)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res;
+  }
+
   // --- PLACEHOLDERS (Session mgmt if not ready on backend) ---
   async getSessions() { 
     const sessions = await this.request<any[]>('/chat/list');
@@ -286,6 +374,12 @@ class MockApiClient implements ApiService {
   async deleteDocument() { }
   async updateDocument() { return {} as any; }
   async getDocumentViewUrl() { return '#'; }
+  async listWorkOrders() { return { results: [], count: 0 }; }
+  async updateWorkOrderStatus() { return {} as any; }
+  async getFieldAssistWorkOrders() { return { count: 0, work_orders: [] }; }
+  async getFieldAssistEquipment() { return {} as any; }
+  async getWorkOrderHistory() { return {}; }
+  async ingestHistoricalJob() { return {}; }
 }
 
 export const api = USE_MOCK_API ? new MockApiClient() : new RealApiClient();
