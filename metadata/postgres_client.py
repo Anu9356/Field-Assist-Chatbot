@@ -6,7 +6,8 @@ from .schema import (
     init_event_tables,
     init_extended_schema,
     init_field_assist_schema,
-    init_historical_jobs_table
+    init_historical_jobs_table,
+    init_parts_schema
 )
 
 # Re-export from chunks

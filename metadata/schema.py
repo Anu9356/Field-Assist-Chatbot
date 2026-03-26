@@ -429,3 +429,26 @@ def init_historical_jobs_table():
             cur.execute(ddl_indexes)
 
     logger.info("historical_jobs table ensured")
+
+def init_parts_schema():
+    ddl_alter_inventory = """
+    ALTER TABLE inventory ADD COLUMN IF NOT EXISTS part_number                TEXT UNIQUE;
+    ALTER TABLE inventory ADD COLUMN IF NOT EXISTS description                TEXT;
+    ALTER TABLE inventory ADD COLUMN IF NOT EXISTS specifications             JSONB;
+    ALTER TABLE inventory ADD COLUMN IF NOT EXISTS warehouse_address          TEXT;
+    ALTER TABLE inventory ADD COLUMN IF NOT EXISTS compatible_equipment_ids   TEXT[];
+    """
+
+    ddl_indexes = """
+    CREATE INDEX IF NOT EXISTS idx_inventory_part_number
+        ON inventory(part_number);
+    CREATE INDEX IF NOT EXISTS idx_inventory_desc_fts
+        ON inventory USING GIN (to_tsvector('english', description));
+    """
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl_alter_inventory)
+            cur.execute(ddl_indexes)
+        conn.commit()
+    logger.info("inventory parts columns ensured")
