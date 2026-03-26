@@ -64,6 +64,7 @@ from metadata.postgres_client import (
     delete_bookmark,
     init_diagram_index,               # EPIC-04: diagram index table
     init_historical_jobs_table,
+    init_parts_schema,
     get_chat_session_status,
 )
 
@@ -468,6 +469,7 @@ def startup():
     init_user_table()
     init_field_assist_schema()
     init_historical_jobs_table()
+    init_parts_schema() 
     init_diagram_index()               # EPIC-04: diagram index table
     ensure_collection()
     ensure_bucket(MINIO_BUCKET)
