@@ -50,10 +50,18 @@ STRUCTURED JOB DATA → route = DB_TOOL:
 - Procedure steps, tools, or PPE for a specific work order or procedure
 - Equipment assets at a specific site or location
 - Inventory stock levels, warehouse bins, suppliers
+- Spare parts availability in warehouse for a specific asset
+- Part numbers, descriptions, specifications for components
+- Component replacement (seal kit, bearing, filter, gasket etc.)
+- Bin number or warehouse pickup address for a part
+- Stock check: "Do I have a spare X for asset Y?"
+- "What is the part number for X on asset Y?"
+- "Can I pick up X today from warehouse?"
 - Materials required for a job
 - Which technician is assigned to what job
 - Site or location information (substations, switching stations)
 - Comparing procedures across locations (e.g. bushfire zone vs standard)
+- Historical jobs, past maintenance records for equipment
 
 TECHNICAL DOCUMENTATION → route = RAG:
 - How equipment works (theory, principles)
@@ -69,7 +77,8 @@ Respond ONLY with valid JSON:
 or
 {{"route": "RAG", "reason": "one short sentence"}}
 
-User query: "{query}"
+Conversation context and current query:
+{query}
 """
 
 
@@ -155,6 +164,17 @@ _DB_PATTERNS: list[re.Pattern] = [
     re.compile(r'\b(status|priority)\s+of\s+(wo|work\s*order)', re.IGNORECASE),
     re.compile(r'\bopen\s+work\s*orders?\b', re.IGNORECASE),
     re.compile(r'\b(completed|cancelled|in\s+progress)\s+jobs?\b', re.IGNORECASE),
+
+    # Parts lookup
+    re.compile(r'\bpart\s*(number|no|#)?\b', re.IGNORECASE),
+    re.compile(r'\bspare\s*part\b', re.IGNORECASE),
+    re.compile(r'\b(seal\s*kit|bearing|impeller|gasket|coupling|filter|belt|valve)\b', re.IGNORECASE),
+    re.compile(r'\bdo\s+i\s+have\s+.{0,30}(spare|part|stock)\b', re.IGNORECASE),
+    re.compile(r'\breplace\s+.{0,20}component\b', re.IGNORECASE),
+    re.compile(r'\b(available|in\s+stock).{0,20}(part|component|spare)\b', re.IGNORECASE),
+    re.compile(r'\bwarehouse\s+address\b', re.IGNORECASE),
+    re.compile(r'\bpick\s+up\b', re.IGNORECASE),
+    re.compile(r'\bbin\s*(number|no)?\b', re.IGNORECASE),
 ]
 
 # Patterns that strongly indicate a RAG / document question
