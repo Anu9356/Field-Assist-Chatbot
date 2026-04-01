@@ -33,6 +33,7 @@ INTENT_CLASSIFICATION_APPROVAL = "CLASSIFICATION_APPROVAL"
 INTENT_MAINTENANCE_STATUS = "MAINTENANCE_STATUS"
 # ST-4.1.1 – Visual content / diagram / schematic queries
 INTENT_VISUAL = "VISUAL"
+INTENT_PROCEDURE = "PROCEDURE"
 
 # ──────────────────────────────────────────────────────────────
 # ST-4.1.1  Visual-intent keyword patterns
@@ -208,6 +209,17 @@ def detect_intent(query: str) -> IntentResult:
         r"\b(classification|internal use|approved by|prepared by|revision date|"
         r"document class|document type|version)\b", q):
         return IntentResult(INTENT_CLASSIFICATION_APPROVAL, "classification/approval keywords")
+    
+    procedure_keywords = [
+        "procedure", "steps", "how to", "process", "instructions",
+        "sequence", "checklist", "start up", "shut down", "loto",
+        "lock out", "tag out", "install", "commission", "replace",
+        "remove", "disassemble", "assemble", "troubleshoot", "calibrate",
+    ]
+
+    if any(kw in q for kw in procedure_keywords):
+        return IntentResult(intent=INTENT_PROCEDURE, reason="Procedure/steps keyword matched")
+    
 
     # 11. Default
     return IntentResult(INTENT_FACT, "default factual")
