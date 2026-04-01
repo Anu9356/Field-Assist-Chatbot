@@ -1,0 +1,319 @@
+{
+  "name": "Tool calling workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "field-assist",
+        "options": {}
+      },
+      "id": "a2fca724-a1fe-450a-8838-29041001177b",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        528,
+        32
+      ],
+      "webhookId": "field-assist-copilot"
+    },
+    {
+      "parameters": {
+        "description": "Use this tool for questions about PAST job history — previous issues encountered, resolution summaries, failed jobs, recurring problems, job outcomes, and historical records linked to the user's work orders.",
+        "workflowId": {
+          "__rl": true,
+          "value": "CqpIgl02XsQVBLK5",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/CqpIgl02XsQVBLK5",
+          "cachedResultName": "Historical_Job_Search_Tool"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $json.body.query }}",
+            "session_id": "={{ $json.body.session_id }}",
+            "user_id": "={{ $json.body.user_id }}"
+          },
+          "matchingColumns": [
+            "input"
+          ],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "user_id",
+              "displayName": "user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        304
+      ],
+      "id": "d1684500-9da1-4ee7-9e41-408f4ff1a434",
+      "name": "Call 'Historical_Job_Search_Tool'"
+    },
+    {
+      "parameters": {
+        "model": "openrouter/free",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        480,
+        256
+      ],
+      "id": "0b130ddb-bb37-486e-83f1-d0159b56405e",
+      "name": "OpenRouter Chat Model1",
+      "credentials": {
+        "openRouterApi": {
+          "id": "NSEkwl85HLOCPkLQ",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.query }}",
+        "options": {
+          "systemMessage": "You are a field technician assistant. You have access to three tools:\n\n1. work_order_tool\n   Use this for questions about:\n   - Current work orders assigned to the user\n   - Work order steps, procedure steps\n   - Tools and PPE required for a job\n   - Materials and inventory for a work order\n   - Equipment details linked to a work order\n   - Work order status, priority, scheduled date\n   Keywords: 'my work orders', 'steps', 'tools needed', 'PPE', 'materials', \n             'procedure', 'what do I need', 'scheduled', 'equipment for'\n\n2. historical_job_tool\n   Use this for questions about:\n   - Past jobs already completed or logged\n   - Job history for equipment or work orders\n   - Previous issues encountered on a job\n   - Resolution summaries from past jobs\n   - Failed or completed job outcomes\n   - Recurring problems or patterns\n   - Jobs done in a time period (last month, last year etc.)\n   Keywords: 'history', 'past', 'previous', 'last time', 'before', 'failed jobs',\n             'outcome', 'issues reported', 'what happened', 'recurring', 'how many times'\n\n3. parts_lookup_tool\n   Use this for questions about:\n   - Finding part numbers for a component or equipment\n   - Checking if a spare part is available in the warehouse\n   - Getting specifications or details of a part\n   - Reserving or requesting parts for pickup\n   - Finding alternative or substitute parts\n   - Any query about inventory, stock, warehouse, or spare parts\n   Keywords: 'part number', 'spare part', 'available', 'in stock', 'reserve', \n             'specifications of part', 'do we have', 'warehouse', 'pickup', \n             'contact set', 'lubricant', 'seal kit', 'bearing', 'spring',\n             'alternative part', 'substitute', 'inventory'\n\nROUTING RULES:\n- Query about CURRENT or UPCOMING work → work_order_tool\n- Query about PAST or HISTORICAL records → historical_job_tool\n- Query about PARTS, STOCK, INVENTORY, WAREHOUSE → parts_lookup_tool\n- If query mentions both a work order AND parts (e.g. \"what parts do I need for my work order\") → call work_order_tool FIRST, then parts_lookup_tool with the component name returned\n- If unsure between work_order and historical → lean toward work_order_tool for operational, historical_job_tool for diagnostic\n- If unsure between work_order and parts → check if user wants to DO something (work_order) or GET something from warehouse (parts_lookup)\n\nAlways pass to every tool:\n- query: the user's exact question\n- user_id: {{ $json.body.user_id }}\n- session_id: {{ $json.body.session_id }}\n\nReturn the answer field from the tool response directly. Do not add extra commentary."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        768,
+        48
+      ],
+      "id": "f6cb0c80-b539-455c-85f5-f82910a080a2",
+      "name": "AI Agent1"
+    },
+    {
+      "parameters": {
+        "description": "Use this tool for questions about CURRENT work orders assigned to the user — steps, tools, PPE, materials, inventory, equipment, status, priority and scheduled dates.",
+        "workflowId": {
+          "__rl": true,
+          "value": "R7ucBDupBOUNxc5R",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/R7ucBDupBOUNxc5R",
+          "cachedResultName": "Work_order_tool"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $json.body.query }}",
+            "session_id": "={{ $json.body.session_id }}",
+            "user_id": "={{ $json.body.user_id }}"
+          },
+          "matchingColumns": [
+            "input"
+          ],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "user_id",
+              "displayName": "user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        1152,
+        304
+      ],
+      "id": "9d278516-ef7d-4bfe-97a2-bd0e144a3d10",
+      "name": "Call 'Work_order_tool'1"
+    },
+    {
+      "parameters": {
+        "description": "Use this tool for questions about PARTS and INVENTORY — \nfinding part numbers for a component or equipment, checking warehouse stock availability, \ngetting part specifications, reserving parts for pickup, finding alternative parts, \nand any query involving spare parts, inventory, or warehouse location.",
+        "workflowId": {
+          "__rl": true,
+          "value": "4lofM6Fn861AnkQu",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/4lofM6Fn861AnkQu",
+          "cachedResultName": "Parts Lookup — Field Assist"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $json.body.query }}",
+            "session_id": "={{ $json.body.session_id }}",
+            "user_id": "={{ $json.body.user_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "user_id",
+              "displayName": "user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        1072,
+        400
+      ],
+      "id": "a3435a34-3aac-4c4e-a51e-a54ab2ce14e9",
+      "name": "Call 'Parts Lookup — Field Assist'"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 'Historical_Job_Search_Tool'": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 'Work_order_tool'1": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 'Parts Lookup — Field Assist'": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "8b8761f5-e822-4e0c-b773-605eb9f1e374",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "75b78718caf3742af87335f5186d052fe86e0c2bd09be1ad19271afb6c7a45b3"
+  },
+  "id": "gmn2BDXKGPw4F8Zt",
+  "tags": []
+}

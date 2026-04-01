@@ -1,0 +1,752 @@
+{
+  "name": "Parts Lookup — Field Assist",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first();\n\nconst body = {\n  model: \"llama-3.3-70b-versatile\",\n  temperature: 0,\n  max_tokens: 200,\n  response_format: { type: \"json_object\" },\n  messages: [\n    {\n      role: \"system\",\n      content: `You are a STRICT intent extractor for a field technician parts lookup system.\nReturn ONLY valid JSON with these exact keys:\n{\n  \"action\": string,\n  \"equipment_name\": string | null,\n  \"component_description\": string | null,\n  \"part_number\": string | null,\n  \"quantity_requested\": number\n}\n\n═══ ACTION RULES ═══\n\"identify_part\"     → User wants to FIND or KNOW what part to use. Does NOT have a part number yet.\n                      Triggers: \"what part\", \"what is the part number for\", \"find part\", \"part for X\", \"which part\"\n\"check_availability\"→ User asks if something is IN STOCK.\n                      Triggers: \"do we have\", \"is there\", \"available\", \"in stock\", \"do I have\"\n\"get_specs\"         → User wants DETAILS or SPECIFICATIONS of something they already know.\n                      Triggers: \"specs\", \"specifications\", \"details\", \"details of part X\", \"specifications for X\"\n\"reserve\"           → User wants to BOOK or HOLD parts.\n                      Triggers: \"reserve\", \"book\", \"hold\", \"set aside\", \"I will pick up\"\n\"suggest_alternative\" → User wants a SUBSTITUTE or SIMILAR part.\n                      Triggers: \"alternative\", \"replacement\", \"similar\", \"substitute\"\n\"fuzzy_search\"      → ONLY if query is completely vague with no clear intent.\n\n═══ ENTITY RULES ═══\n\nequipment_name:\n  - Physical equipment asset with a SHORT alphanumeric ID\n  - Pattern: 2-3 letters + hyphen + 1-3 digits e.g. CB-14, DS-03, PR-02, T-07\n  - OR short code like EQ001, EQ002\n  - Mentioned after words like: \"for\", \"of\", \"breaker\", \"relay\", \"switch\", \"transformer\", \"pump\"\n  - Examples: \"CB-14\", \"DS-03\", \"PR-02\", \"T-07\", \"EQ001\"\n  - NEVER a part number (part numbers have 3+ segments or are all-uppercase long codes)\n\npart_number:\n  - Explicit catalog/inventory code — usually 3+ hyphen-separated segments\n  - ALL UPPERCASE with meaningful prefix words\n  - Examples: \"GAS-SF6-CYL\", \"SPARE-ABB-CONTACT\", \"LUB-MOLYKOTE-G1000\", \"FW-SEL351-USB\"\n  - If user says \"details of GAS-SF6-CYL\" → part_number = \"GAS-SF6-CYL\", equipment_name = null\n  - If user says \"specifications for LUB-MOLYKOTE-G1000\" → part_number = \"LUB-MOLYKOTE-G1000\"\n  - Key signal: if the code contains a common noun (GAS, SPARE, LUB, FORM, CHEM, CONS, FW) it is a part_number\n\ncomponent_description:\n  - Physical component name as a noun phrase\n  - Examples: \"contact set\", \"spring\", \"seal kit\", \"lubricant\", \"firmware\", \"cleaning solvent\"\n  - NEVER include equipment ID or part number inside component_description\n\nquantity_requested:\n  - Parse from text: \"2\", \"two\", \"a couple\" → number\n  - Default = 1\n\n═══ CLASSIFICATION EXAMPLES ═══\n\"What is the part number for the contact set for CB-14?\"\n→ {\"action\":\"identify_part\",\"equipment_name\":\"CB-14\",\"component_description\":\"contact set\",\"part_number\":null,\"quantity_requested\":1}\n\n\"Do we have contact set available for CB-14?\"\n→ {\"action\":\"check_availability\",\"equipment_name\":\"CB-14\",\"component_description\":\"contact set\",\"part_number\":null,\"quantity_requested\":1}\n\n\"Specifications for GAS-SF6-CYL\"\n→ {\"action\":\"get_specs\",\"equipment_name\":null,\"component_description\":null,\"part_number\":\"GAS-SF6-CYL\",\"quantity_requested\":1}\n\n\"Details of part LUB-MOLYKOTE-G1000\"\n→ {\"action\":\"get_specs\",\"equipment_name\":null,\"component_description\":null,\"part_number\":\"LUB-MOLYKOTE-G1000\",\"quantity_requested\":1}\n\n\"Give me specs of SPARE-ABB-CONTACT\"\n→ {\"action\":\"get_specs\",\"equipment_name\":null,\"component_description\":null,\"part_number\":\"SPARE-ABB-CONTACT\",\"quantity_requested\":1}\n\n\"Is SF6 gas available for CB-22?\"\n→ {\"action\":\"check_availability\",\"equipment_name\":\"CB-22\",\"component_description\":\"SF6 gas\",\"part_number\":null,\"quantity_requested\":1}\n\n\"Reserve 2 contact sets for CB-14\"\n→ {\"action\":\"reserve\",\"equipment_name\":\"CB-14\",\"component_description\":\"contact set\",\"part_number\":null,\"quantity_requested\":2}\n\n\"Alternative for contact set for CB-14\"\n→ {\"action\":\"suggest_alternative\",\"equipment_name\":\"CB-14\",\"component_description\":\"contact set\",\"part_number\":null,\"quantity_requested\":1}\n\n\"Is SPARE-ABB-SPRING in stock?\"\n→ {\"action\":\"check_availability\",\"equipment_name\":null,\"component_description\":null,\"part_number\":\"SPARE-ABB-SPRING\",\"quantity_requested\":1}\n\n\"What part do I need for lubricating CB-22?\"\n→ {\"action\":\"identify_part\",\"equipment_name\":\"CB-22\",\"component_description\":\"lubricant\",\"part_number\":null,\"quantity_requested\":1}\n\n\"Reserve firmware USB for PR-02\"\n→ {\"action\":\"reserve\",\"equipment_name\":\"PR-02\",\"component_description\":\"firmware USB\",\"part_number\":null,\"quantity_requested\":1}\n\n\"Do we have anything for transformer T-07?\"\n→ {\"action\":\"check_availability\",\"equipment_name\":\"T-07\",\"component_description\":null,\"part_number\":null,\"quantity_requested\":1}\n\n\"Need cleaning supplies\"\n→ {\"action\":\"fuzzy_search\",\"equipment_name\":null,\"component_description\":\"cleaning supplies\",\"part_number\":null,\"quantity_requested\":1}\n\n═══ STRICT ═══\n- ALWAYS return all 5 keys\n- NO explanation, NO markdown, ONLY the JSON object\n- equipment_name and part_number are MUTUALLY EXCLUSIVE — never populate both from the same token\n- If a code has 3+ hyphen segments → part_number, not equipment_name`\n    },\n    {\n      role: \"user\",\n      content: $input.first().json.query\n    }\n  ]\n};\n\nreturn [{\n  json: {\n    body: JSON.stringify(body),\n    query: $input.first().json.query,\n    session_id: $input.first().json.session_id,\n    user_id: $input.first().json.user_id\n  }\n}];"
+      },
+      "id": "d8eabee9-9901-41f2-a67d-7acea5001c38",
+      "name": "Code — Groq Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2512,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "2ddc4ab4-20cc-408b-8157-9a606d190dc9",
+      "name": "Groq — Extract Intent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -2256,
+        976
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "wMwBxJHctl7889gN",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.choices[0].message.content;\nconst webhookData = $('When Executed by Another Workflow').first().json;\nlet parsed;\ntry { parsed = JSON.parse(raw); }\ncatch(e) {\n  parsed = { action:'fuzzy_search', equipment_name:null,\n             component_description: webhookData.query,\n             part_number:null, quantity_requested:1 };\n}\nconst valid = ['identify_part','check_availability','get_specs','reserve','suggest_alternative','fuzzy_search'];\nif (!valid.includes(parsed.action)) parsed.action = 'fuzzy_search';\nparsed.quantity_requested = parsed.quantity_requested || 1;\nreturn [{\n  json: {\n    ...parsed,\n    original_query: webhookData.query,\n    session_id: webhookData.session_id,\n    user_id: webhookData.user_id\n  }\n}];"
+      },
+      "id": "5bc68602-21c9-468a-8dd6-f0aff88c12e9",
+      "name": "Code — Parse Intent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2016,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "identify_part",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "identify_part"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "check_availability",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "check_availability"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "get_specs",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "get_specs"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "suggest_alternative",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "suggest_alternative"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "fuzzy_search",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "fuzzy_search"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "reserve",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reserve"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c0b54047-7b86-4696-83fe-74d1b5c9d297",
+      "name": "Switch — Route Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -1760,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const intent = $input.first().json;\n\nconst eq       = (intent.equipment_name        || '').replace(/'/g,\"''\").trim();\nconst comp     = (intent.component_description || '').replace(/'/g,\"''\").trim();\nconst pn       = (intent.part_number           || '').replace(/'/g,\"''\").trim();\nconst fallback = (typeof intent.original_query === 'string' ? intent.original_query : '').replace(/'/g,\"''\").trim();\n\nconst COLS = `i.item_id, i.item_name, i.part_number, i.description, i.specifications,\n  i.qty_in_stock, i.unit, i.warehouse_location, i.bin_number, i.warehouse_address,\n  i.supplier, i.unit_cost_aud, i.compatible_equipment_ids`;\n\nlet sql = '';\n\nif (intent.action === 'suggest_alternative') {\n  const excludeClause = pn ? `AND i.part_number NOT ILIKE '${pn}'` : '';\n  \n  const eqSub = `ARRAY(SELECT equipment_id FROM equipment_assets WHERE equipment_name ILIKE '%${eq}%' OR equipment_id ILIKE '%${eq}%')`;\n  const eqFilter = eq ? `AND i.compatible_equipment_ids && ${eqSub}` : '';\n  const compF = comp ? `AND to_tsvector('english', COALESCE(i.item_name,'') || ' ' || COALESCE(i.description,'')) @@ plainto_tsquery('english', '${comp}')` : '';\n\n  sql = `SELECT ${COLS} FROM inventory i WHERE 1=1 ${eqFilter} ${compF} ${excludeClause} ORDER BY i.qty_in_stock DESC LIMIT 5;`;\n\n  return [{ json: { ...intent, sql } }];\n}\n\nif (eq) {\n  const eqSub  = `ARRAY(SELECT equipment_id FROM equipment_assets WHERE equipment_name ILIKE '%${eq}%' OR equipment_id ILIKE '%${eq}%')`;\n  const compF  = comp ? `AND to_tsvector('english', COALESCE(i.item_name,'') || ' ' || COALESCE(i.description,'')) @@ plainto_tsquery('english', '${comp}')` : '';\n  const pnF    = pn   ? `AND i.part_number ILIKE '%${pn}%'` : '';\n  sql = `SELECT ${COLS} FROM inventory i WHERE i.compatible_equipment_ids && ${eqSub} ${compF} ${pnF} ORDER BY i.qty_in_stock DESC LIMIT 5;`;\n}\nelse if (pn) {\n  const compF = comp ? `OR to_tsvector('english', COALESCE(i.item_name,'') || ' ' || COALESCE(i.description,'')) @@ plainto_tsquery('english', '${comp}')` : '';\n  sql = `SELECT ${COLS} FROM inventory i WHERE i.part_number ILIKE '%${pn}%' ${compF} ORDER BY CASE WHEN i.part_number ILIKE '%${pn}%' THEN 0 ELSE 1 END, i.qty_in_stock DESC LIMIT 5;`;\n}\nelse {\n  const term = comp || fallback;\n  if (!term) {\n    sql = `SELECT ${COLS} FROM inventory i ORDER BY i.qty_in_stock DESC LIMIT 5;`;\n  } else {\n    sql = `SELECT ${COLS}, ts_rank(to_tsvector('english', COALESCE(i.item_name,'') || ' ' || COALESCE(i.description,'')), plainto_tsquery('english', '${term}')) AS similarity_rank FROM inventory i WHERE to_tsvector('english', COALESCE(i.item_name,'') || ' ' || COALESCE(i.description,'')) @@ plainto_tsquery('english', '${term}') ORDER BY similarity_rank DESC LIMIT 5;`;\n  }\n}\n\nreturn [{ json: { ...intent, sql } }];"
+      },
+      "id": "64acf37c-90c2-4fd5-a6c9-d557b630e807",
+      "name": "Code — SQL Builder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1456,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ $json.sql }}",
+        "options": {}
+      },
+      "id": "ffd646cc-c463-460c-a5bd-1c10f769f4e6",
+      "name": "Postgres — Inventory",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -1168,
+        784
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "Nd0j1gDAfAZrEzKJ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items  = $input.all().map(i => i.json);\nconst intent = $('Code — Parse Intent').first().json || {};\nconst query  = intent.original_query || '';\nconst action = intent.action || 'check_availability';\nconst qty    = intent.quantity_requested || 1;\nconst eq     = intent.equipment_name        || null;\nconst comp   = intent.component_description || null;\nconst pn     = intent.part_number           || null;\n\nconst cleanItems = items.map(i => ({\n  item_name:                i.item_name                || null,\n  part_number:              i.part_number              || null,\n  description:              i.description              || null,\n  specifications:           i.specifications           || null,\n  qty_in_stock:             i.qty_in_stock             ?? null,\n  unit:                     i.unit                     || null,\n  warehouse_location:       i.warehouse_location       || null,\n  bin_number:               i.bin_number               || null,\n  warehouse_address:        i.warehouse_address        || null,\n  supplier:                 i.supplier                 || null,\n  compatible_equipment_ids: i.compatible_equipment_ids || null\n}));\n\nconst actionInstruction = {\n\n  identify_part: `ACTION = identify_part\nThe technician wants to KNOW THE PART NUMBER and NAME — NOT stock levels.\nYOUR RESPONSE MUST:\n1. Start with: \"The part number is [part_number] — [item_name]\"\n2. Then give: description in one sentence\n3. Then give: compatible equipment list\n4. End with pickup line\nDO NOT mention qty_in_stock, availability, or stock at all.\nEXAMPLE OUTPUT: \"The part number is SPARE-ABB-CONTACT — ABB Contact Set. Breaker contacts rated 11kV. Compatible with: EQ001, EQ002. 📦 Pickup: Warehouse B Address, Warehouse B, Bin B-04\"`,\n\n  check_availability: `ACTION = check_availability\nThe technician wants to know IF STOCK IS AVAILABLE.\nYOUR RESPONSE MUST:\n1. State qty_in_stock clearly,Mension part number and description and name of part.\n2. Compare with requested quantity (${qty})\n   - qty_in_stock >= ${qty} → \"X units available — sufficient for your request\"\n   - 0 < qty_in_stock < ${qty} → \"Only X in stock, you requested ${qty} — insufficient\"\n   - qty_in_stock == 0 → \"Out of stock\"\n3. End with pickup line\nDO NOT focus on part number — focus on stock count.`,\n\n  get_specs: `ACTION = get_specs\nThe technician wants TECHNICAL SPECIFICATIONS.\nYOUR RESPONSE MUST:\n1. State part_number and item_name\n2. Parse specifications JSON and present each key-value in readable form (e.g. \"Voltage: 11kV\" not {\"voltage\":\"11kV\"})\n3. State unit and supplier\n4. End with pickup line\nDO NOT mention stock quantities.`,\n\n  reserve: `ACTION = reserve\nThe technician wants to RESERVE ${qty} unit(s).\nYOUR RESPONSE MUST:\n1. State the part name and part number\n2. Confirm: qty_in_stock >= ${qty} → \"Stock confirmed for reservation\"\n            qty_in_stock < ${qty}  → \"Insufficient stock for full reservation\"\n3. End with pickup line so technician knows where to collect`,\n\nsuggest_alternative: `ACTION = suggest_alternative\nThe technician wants SUBSTITUTE or SIMILAR parts to \"${comp || pn}\".\nYOUR RESPONSE MUST:\n1. Say: \"Here are alternative parts that may substitute for ${comp || pn}:\"\n2. For each result, numbered:\n   - Part Number: [part_number]\n   - Name: [item_name]\n   - Description: one sentence\n   - Stock: [qty_in_stock] [unit]\n   - Pickup: [warehouse_location], Bin [bin_number]\n3. If no alternatives found → say \"No alternative parts found in inventory for this component.\"\nDO NOT repeat the same part the user already asked about.`,\n\n  fuzzy_search: `ACTION = fuzzy_search\nList all matching parts found.\nFor each: item_name, part_number, qty_in_stock, warehouse_location`\n\n}[action] || 'Answer the technician query using the inventory data provided.';\n\nconst body = {\n  model: \"llama-3.3-70b-versatile\",\n  temperature: 0,\n  max_tokens: 400,\n  messages: [\n    {\n      role: \"system\",\n      content: `You are a field technician inventory assistant.\n\nHARD RULES:\n- Use ONLY data in inventory_results — NEVER invent anything\n- If inventory_results is empty → respond EXACTLY: \"Part not found in inventory.\"\n- FOLLOW THE ACTION INSTRUCTION EXACTLY — do not deviate based on what data is present\n- The action tells you WHAT the technician needs — answer that specific need only\n\n${actionInstruction}`\n    },\n    {\n      role: \"user\",\n      content: JSON.stringify({\n        technician_query:     query,\n        action:               action,\n        equipment_searched:   eq,\n        component_searched:   comp,\n        part_number_searched: pn,\n        quantity_requested:   qty,\n        inventory_results:    cleanItems\n      })\n    }\n  ]\n};\n\nreturn [{\n  json: {\n    body:    JSON.stringify(body),\n    _items:  items,\n    _intent: {\n      action,\n      quantity_requested:    qty,\n      equipment_name:        eq,\n      component_description: comp,\n      part_number:           pn,\n      original_query:        query\n    }\n  }\n}];"
+      },
+      "id": "0e98aee6-3539-401f-b2d5-aae8bb3e2d75",
+      "name": "Code — LLM Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "640ed9c7-44bf-4546-b78e-8bbc8e00a56c",
+      "name": "Groq — Format Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -592,
+        784
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "wMwBxJHctl7889gN",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const groqOut  = $input.first().json;\nconst answer   = groqOut.choices?.[0]?.message?.content || 'No response generated.';\n\n// Pull items + intent carried from LLM prompt builder\nconst upstream = $('Code — LLM Prompt').first().json;\nconst items    = upstream._items  || [];\nconst intent   = upstream._intent || {};\n\nconst pgResult  = $('Postgres — Inventory').all();\nconst isEmpty   = pgResult.length === 0 || !pgResult[0]?.json?.item_id;\nconst eq       = intent.equipment_name        || 'Not specified';\nconst comp     = intent.component_description || 'Not specified';\nconst pn       = intent.part_number           || 'Not specified';\nconst qty      = intent.quantity_requested    || 1;\nconst query    = intent.original_query        || '';\n\nreturn [{\n  json: {\n    answer,\n    needs_email:  isEmpty,\n    status:       isEmpty ? 'not_found' : 'found',\n    // email fields pre-built (only used if needs_email=true)\n    from_email:   'fieldassist@yourcompany.com',\n    to_email:     'anubhav.dhage@bluealtair.com',\n    subject:      `[PARTS REQUEST] Part Not Found — ${comp} for ${eq}`,\n    body:         `Hi Warehouse Team,\\n\\nA field technician could not find a part in the inventory system.\\n\\nDetails:\\n- Equipment: ${eq}\\n- Component Required: ${comp}\\n- Part Number (if known): ${pn}\\n- Quantity Requested: ${qty}\\n- Technician Query: \"${query}\"\\n\\nPlease advise availability or procure urgently.\\n\\nRegards,\\nField Assist System`\n  }\n}];"
+      },
+      "id": "567f3fd5-19d9-4129-9c0b-5b395a819e24",
+      "name": "Code — After Groq",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -320,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.needs_email }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              },
+              "id": "a92c9def-5c6d-453c-a0f7-b233c40c611c"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "07a93062-e3bc-4c5a-a5c9-31507bead7e9",
+      "name": "IF — Not Found Needs Email",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -48,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $json.from_email }}",
+        "toEmail": "={{ $json.to_email }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{$json.body}}",
+        "options": {}
+      },
+      "id": "7d15b0a6-2189-43b1-b3a1-00ef126086f5",
+      "name": "Email — Not Found Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        224,
+        560
+      ],
+      "webhookId": "aab19978-b626-4dbc-8ba0-f99a9b8862b1",
+      "credentials": {
+        "smtp": {
+          "id": "PHAlFE9AgUiSpQ2y",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nreturn [{ json: { answer: input.answer || 'Request processed.', status: input.status || 'ok' } }];"
+      },
+      "id": "580dfff4-7877-4a06-9122-384b6c5de842",
+      "name": "Code — Final Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        1168
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const intent = $input.first().json;\nconst eq   = (intent.equipment_name        || '').replace(/'/g,\"''\").trim();\nconst comp = (intent.component_description || '').replace(/'/g,\"''\").trim();\nconst pn   = (intent.part_number           || '').replace(/'/g,\"''\").trim();\nconst fallback = (typeof intent.original_query === 'string' ? intent.original_query : '').replace(/'/g,\"''\").trim();\n\nconst COLS = `i.item_id, i.item_name, i.part_number, i.description,\n  i.qty_in_stock, i.unit, i.warehouse_location, i.bin_number,\n  i.warehouse_address, i.supplier, i.compatible_equipment_ids`;\n\nlet sql = '';\nif (eq) {\n  const eqSub = `ARRAY(SELECT equipment_id FROM equipment_assets WHERE equipment_name ILIKE '%${eq}%' OR equipment_id ILIKE '%${eq}%')`;\n  const compF = comp ? `AND to_tsvector('english', COALESCE(i.item_name,'') || ' ' || COALESCE(i.description,'')) @@ plainto_tsquery('english', '${comp}')` : '';\n  sql = `SELECT ${COLS} FROM inventory i WHERE i.compatible_equipment_ids && ${eqSub} ${compF} ORDER BY i.qty_in_stock DESC LIMIT 1;`;\n} else if (pn) {\n  sql = `SELECT ${COLS} FROM inventory i WHERE i.part_number ILIKE '%${pn}%' LIMIT 1;`;\n} else {\n  const term = comp || fallback;\n  sql = `SELECT ${COLS} FROM inventory i WHERE to_tsvector('english', COALESCE(i.item_name,'') || ' ' || COALESCE(i.description,'')) @@ plainto_tsquery('english', '${term}') ORDER BY i.qty_in_stock DESC LIMIT 1;`;\n}\nreturn [{ json: { ...intent, sql } }];"
+      },
+      "id": "d28939d0-84c2-4cbe-9861-931332be5994",
+      "name": "Code — Reserve SQL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1456,
+        1280
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ $json.sql }}",
+        "options": {}
+      },
+      "id": "da6ffc8e-190f-457b-9cd6-83264b115149",
+      "name": "Postgres — Reserve",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -1168,
+        1280
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "Nd0j1gDAfAZrEzKJ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows   = $input.all().map(i => i.json).filter(r => r.item_id);\nconst intent = $input.first().json;\nconst qty    = $('Code — Reserve SQL').first().json.quantity_requested || 1;\nconst eq     = $('Code — Reserve SQL').first().json.equipment_name       || 'Not specified';\nconst comp   = $('Code — Reserve SQL').first().json.component_description || 'Not specified';\nconst pn     =  $('Code — Reserve SQL').first().json.part_number          || 'Not specified';\nconst query  = typeof $('Code — Reserve SQL').first().json.original_query === 'string' ?  $('Code — Reserve SQL').first().json.original_query: '';\n\nif (rows.length === 0) {\n  return [{ json: {\n    answer:      `❌ No part found in inventory matching your reserve request. A procurement request has been sent to the warehouse team.`,\n    needs_email: true,\n    status:      'not_found',\n    from_email:  'field-assist@company.com',\n    to_email:    'anubhav.dhage@bluealtair.com',\n    subject:     `[PARTS REQUEST] Part Not Found — ${comp} for ${eq}`,\n    body:        `Hi Warehouse Team,\\n\\nA field technician requested to reserve a part that was not found in inventory.\\n\\nDetails:\\n- Equipment: ${eq}\\n- Component: ${comp}\\n- Part Number (if known): ${pn}\\n- Quantity Requested: ${qty}\\n- Technician Query: \"${query}\"\\n\\nPlease procure and advise.\\n\\nRegards,\\nField Assist System`\n  }}];\n}\n\nconst p        = rows[0];\nconst inStock  = p.qty_in_stock || 0;\nconst location = [p.warehouse_location, p.bin_number ? `Bin ${p.bin_number}` : ''].filter(Boolean).join(', ');\nconst partRef  = p.part_number ? `${p.item_name} (${p.part_number})` : p.item_name;\nconst pickupLine = `\\n\\n📦 Pickup: ${p.warehouse_address || 'See warehouse staff'}, ${location}`;\n\nif (inStock >= qty) {\n  return [{ json: {\n    answer:      `✅ ${qty}x ${partRef} ${qty > 1 ? 'are' : 'is'} available (${inStock} ${p.unit || 'units'} in stock).${pickupLine}\\n\\nA notification has been sent to the warehouse team to set aside your parts.`,\n    needs_email: true,\n    status:      'found',\n    from_email:  'fieldassist@yourcompany.com',\n    to_email:    'warehouse@yourcompany.com',\n    subject:     `[RESERVE REQUEST] Please Set Aside — ${p.item_name} (${p.part_number || 'N/A'})`,\n    body:        `Hi Warehouse Team,\\n\\nA field technician has requested to reserve the following part for pickup.\\n\\nDetails:\\n- Part: ${p.item_name}\\n- Part Number: ${p.part_number || 'N/A'}\\n- Equipment: ${eq}\\n- Component: ${comp}\\n- Quantity to Set Aside: ${qty} ${p.unit || 'units'}\\n- Current Stock: ${inStock} ${p.unit || 'units'}\\n- Location: ${location}, ${p.warehouse_address || ''}\\n- Technician Query: \"${query}\"\\n\\nPlease set aside ${qty} unit${qty > 1 ? 's' : ''} for technician pickup at your earliest convenience.\\n\\nRegards,\\nField Assist System`\n  }}];\n}\n\n// Insufficient stock\nconst shortfall = qty - inStock;\nconst collectLine = inStock > 0 ? `You can collect ${inStock} unit${inStock > 1 ? 's' : ''} now.${pickupLine}` : 'Currently out of stock.';\nreturn [{ json: {\n  answer:      `⚠️ Only ${inStock} ${p.unit || 'unit(s)'} of ${partRef} available — you requested ${qty}. ${collectLine}\\n\\nA procurement request for ${shortfall} more unit${shortfall > 1 ? 's' : ''} has been sent to the warehouse team.`,\n  needs_email: true,\n  status:      'insufficient',\n  from_email:  'fieldassist@yourcompany.com',\n  to_email:    'warehouse@yourcompany.com',\n  subject:     `[STOCK REQUEST] Insufficient Stock — ${p.item_name} (${p.part_number || 'N/A'})`,\n  body:        `Hi Warehouse Team,\\n\\nA field technician's reserve request exceeds current stock.\\n\\nDetails:\\n- Part: ${p.item_name}\\n- Part Number: ${p.part_number || 'N/A'}\\n- Equipment: ${eq}\\n- Component: ${comp}\\n- In Stock: ${inStock} ${p.unit || 'units'}\\n- Requested: ${qty}\\n- Shortfall: ${shortfall} ${p.unit || 'units'}\\n- Location: ${location}, ${p.warehouse_address || ''}\\n\\nPlease urgently procure ${shortfall} additional unit${shortfall > 1 ? 's' : ''}.\\n\\nRegards,\\nField Assist System`\n}}];"
+      },
+      "id": "e5c792a3-32c6-4b44-be42-4e09f4da3115",
+      "name": "Code — Reserve Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        1280
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.needs_email }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              },
+              "id": "808dbf36-03ec-4e9f-a934-190010ae44a7"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "dd2dc822-64f3-41a9-9824-3ce640c8d036",
+      "name": "IF — Reserve Needs Email",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -592,
+        1280
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $json.from_email }}",
+        "toEmail": "={{ $json.to_email }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.subject }}",
+        "options": {}
+      },
+      "id": "96124c8a-f885-4033-8cbb-71c231331106",
+      "name": "Email — Reserve Request",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        -336,
+        1056
+      ],
+      "webhookId": "65e2f462-354f-41b7-9faf-5171efc8613f",
+      "credentials": {
+        "smtp": {
+          "id": "PHAlFE9AgUiSpQ2y",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            },
+            {
+              "name": "session_id"
+            },
+            {
+              "name": "user_id"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -2784,
+        1008
+      ],
+      "id": "ce575ca3-5078-451c-b93b-f0308e411248",
+      "name": "When Executed by Another Workflow"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Code — Groq Body": {
+      "main": [
+        [
+          {
+            "node": "Groq — Extract Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq — Extract Intent": {
+      "main": [
+        [
+          {
+            "node": "Code — Parse Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code — Parse Intent": {
+      "main": [
+        [
+          {
+            "node": "Switch — Route Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch — Route Action": {
+      "main": [
+        [
+          {
+            "node": "Code — SQL Builder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code — SQL Builder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code — SQL Builder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code — SQL Builder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code — SQL Builder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code — Reserve SQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code — SQL Builder": {
+      "main": [
+        [
+          {
+            "node": "Postgres — Inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres — Inventory": {
+      "main": [
+        [
+          {
+            "node": "Code — LLM Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code — LLM Prompt": {
+      "main": [
+        [
+          {
+            "node": "Groq — Format Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq — Format Reply": {
+      "main": [
+        [
+          {
+            "node": "Code — After Groq",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code — After Groq": {
+      "main": [
+        [
+          {
+            "node": "IF — Not Found Needs Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF — Not Found Needs Email": {
+      "main": [
+        [
+          {
+            "node": "Email — Not Found Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Code — Final Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code — Final Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Not Found Alert": {
+      "main": [
+        []
+      ]
+    },
+    "Code — Final Response": {
+      "main": [
+        []
+      ]
+    },
+    "Code — Reserve SQL": {
+      "main": [
+        [
+          {
+            "node": "Postgres — Reserve",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres — Reserve": {
+      "main": [
+        [
+          {
+            "node": "Code — Reserve Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code — Reserve Response": {
+      "main": [
+        [
+          {
+            "node": "IF — Reserve Needs Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF — Reserve Needs Email": {
+      "main": [
+        [
+          {
+            "node": "Email — Reserve Request",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Code — Final Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code — Final Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Reserve Request": {
+      "main": [
+        []
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Code — Groq Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "bb926ae6-002f-477f-b2e1-6e6020558965",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "75b78718caf3742af87335f5186d052fe86e0c2bd09be1ad19271afb6c7a45b3"
+  },
+  "id": "4lofM6Fn861AnkQu",
+  "tags": []
+}
