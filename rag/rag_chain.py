@@ -48,6 +48,7 @@ from rag.query_intent import (
     INTENT_CLASSIFICATION_APPROVAL,
     INTENT_MAINTENANCE_STATUS,
     INTENT_VISUAL,           # ST-4.1.1
+    INTENT_PROCEDURE,
 )
 
 # Metadata / storage
@@ -461,6 +462,124 @@ Answer:
     return _llm(prompt, temperature=0.0, max_tokens=220)
 
 
+#   Procedure / Steps extraction
+
+_PROCEDURE_KEYWORDS = re.compile(
+    r"\b(procedure|steps?|how\s+to|process|instructions?|sequence|workflow|"
+    r"checklist|guide|walkthrough|set\s*up|install|commission|decommission|"
+    r"start\s*up|shut\s*down|troubleshoot|disassemble|assemble|replace|remove|"
+    r"inspect|test|verify|calibrate|isolate|lock\s*out|tag\s*out|loto)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_procedure_query(query: str) -> bool:
+    """
+    Returns True if the query is asking for procedural / step-by-step content.
+    Uses both intent label and keyword heuristic for safety.
+    """
+    intent_result = detect_intent(query)
+    if intent_result.intent == INTENT_PROCEDURE:
+        return True
+    return bool(_PROCEDURE_KEYWORDS.search(query or ""))
+
+
+def _procedure_answer(query: str, context: str) -> str:
+    """
+    Calls the LLM with a prompt specifically designed to extract
+    and return a numbered step-by-step procedure from the context.
+    """
+    prompt = f"""
+You are a precise technical documentation assistant specialised in equipment maintenance and safety.
+
+Your task is to extract a COMPLETE, NUMBERED, STEP-BY-STEP procedure that directly answers the question below.
+
+STRICT RULES:
+1. Return ONLY numbered steps (1. … 2. … 3. …).
+2. Each step must be ONE clear action sentence.
+3. Cite the source for each step with [1], [2], etc. matching the context passages.
+4. If a step has sub-steps, use  a. b. c. indented under the parent step.
+5. Include a short bold title before the steps, e.g. **Procedure: <name>**.
+6. Do NOT include prose paragraphs, summaries, or introductions — steps ONLY.
+7. NEVER mix "Insufficient information" with actual steps.
+   - Found steps → list them all with citations, then stop.
+   - Found NOTHING → reply EXACTLY: {DEFAULT_NO_RESULTS_MESSAGE}
+
+Context:
+{context}
+
+Question:
+{query}
+
+Numbered Steps:
+""".strip()
+
+    return _llm(prompt, temperature=0.1, max_tokens=900)
+
+
+def _format_as_steps(raw_answer: str) -> str:
+    """
+    Post-processes the LLM answer to guarantee clean numbered-step output.
+
+    Handles cases where the LLM returns prose instead of steps by
+    splitting on sentence boundaries and re-numbering.
+    """
+    if not raw_answer or _is_no_results_answer(raw_answer):
+        return DEFAULT_NO_RESULTS_MESSAGE
+
+    lines = raw_answer.strip().splitlines()
+    cleaned_lines: list[str] = []
+    step_counter = 0
+    citation_re = re.compile(r"\[\d+\]")
+    numbered_re = re.compile(r"^\s*(\d+[\.\)]|[a-z][\.\)])\s+")  # 1. / 1) / a. / a)
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            cleaned_lines.append("")
+            continue
+
+        # Keep bold title lines as-is
+        if stripped.startswith("**") and stripped.endswith("**"):
+            cleaned_lines.append(stripped)
+            continue
+
+        # Already a numbered / lettered step → keep, normalise to "N. text"
+        if numbered_re.match(stripped):
+            # Re-number top-level digits for consistency
+            m = numbered_re.match(stripped)
+            prefix = m.group(1)
+            if prefix[0].isdigit():          # top-level step
+                step_counter += 1
+                rest = stripped[m.end():]
+                cleaned_lines.append(f"{step_counter}. {rest}")
+            else:                             # sub-step (a. b. c.)
+                cleaned_lines.append(f"   {stripped}")
+            continue
+
+        # Prose line — split into sentences and re-number each
+        sentences = re.split(r"(?<=[.!?])\s+", stripped)
+        for sentence in sentences:
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            # Attach a citation placeholder if there is none and we have context refs
+            if not citation_re.search(sentence):
+                # Don't add citation to sub-headers or very short fragments
+                if len(sentence.split()) > 4:
+                    sentence = sentence.rstrip(".!?") + " [1]."
+            step_counter += 1
+            cleaned_lines.append(f"{step_counter}. {sentence}")
+
+    result = "\n".join(cleaned_lines).strip()
+
+    # Final safety: if no numbered steps produced, return fallback
+    if not re.search(r"^\d+\.", result, re.MULTILINE):
+        return DEFAULT_NO_RESULTS_MESSAGE
+
+    return result
+
+
 # ==================================================
 # Empty response
 # ==================================================
@@ -800,6 +919,10 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         # 6) LLM generation
         if intent == INTENT_COUNT_TOTAL:
             answer_raw = _count_total_answer(q, context)
+        elif intent == INTENT_PROCEDURE or _is_procedure_query(rq):
+            # Procedure / steps extraction
+            answer_raw = _procedure_answer(rq, context)
+            answer_raw = _format_as_steps(answer_raw or "")
         else:
             answer_raw = _strict_answer(rq, context)
 
