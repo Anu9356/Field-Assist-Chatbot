@@ -181,3 +181,37 @@
   overflow: hidden;
   font-style: italic;
 }
+
+/* --- Confidence Badge --- */
+.confidenceBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 99px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  margin-left: 0.5rem;
+}
+
+.confidenceHigh {
+  background-color: #d1fae5; /* green-100 */
+  color: #065f46; /* green-800 */
+}
+
+.confidenceMedium {
+  background-color: #fef3c7; /* amber-100 */
+  color: #92400e; /* amber-800 */
+}
+
+.confidenceLow {
+  background-color: #fee2e2; /* red-100 */
+  color: #991b1b; /* red-800 */
+}
+
+.reasoning {
+  font-size: 0.7rem;
+  font-style: italic;
+  margin-top: 0.25rem;
+  opacity: 0.8;
+}
