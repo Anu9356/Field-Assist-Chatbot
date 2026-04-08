@@ -46,10 +46,10 @@ _LLM_PROMPT_TEMPLATE = """You are a query router for a field technician applicat
 Decide if the query is asking about STRUCTURED JOB DATA or TECHNICAL DOCUMENTATION.
 
 STRUCTURED JOB DATA → route = DB_TOOL:
+- ANY query related to INVENTORY (checking inventory data in the DB, stock levels, warehouse bins, suppliers, etc.)
 - Work orders (WO IDs, status, assigned jobs, scheduled dates)
 - Procedure steps, tools, or PPE for a specific work order or procedure
 - Equipment assets at a specific site or location
-- Inventory stock levels, warehouse bins, suppliers
 - Spare parts availability in warehouse for a specific asset
 - Part numbers, descriptions, specifications for components
 - Component replacement (seal kit, bearing, filter, gasket etc.)

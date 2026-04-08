@@ -3,7 +3,7 @@
   height: 100vh; /* Restore fixed height to enable internal scrolling */
   display: flex;
   flex-direction: column;
-  overflow: hidden; /* Prevents global scroll */
+  overflow: auto;
 }
 
 /* Header Layout */

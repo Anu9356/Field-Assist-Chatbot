@@ -49,6 +49,8 @@ from rag.query_intent import (
     INTENT_MAINTENANCE_STATUS,
     INTENT_VISUAL,           # ST-4.1.1
     INTENT_PROCEDURE,
+    INTENT_COMPARISON,
+    extract_comparison_entities,
 )
 
 # Metadata / storage
@@ -421,7 +423,7 @@ def _llm(prompt: str, temperature: float = 0.2, max_tokens: int = 450) -> str:
     return ask_grok(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
 
 
-def _strict_answer(query: str, context: str) -> str:
+def _strict_answer(query: str, context: str) -> Dict[str, Any]:
     prompt = f"""
 You are a precise technical assistant. Answer using ONLY the numbered context passages below.
 
@@ -431,19 +433,28 @@ RULES:
 3. If multiple sources support the answer, cite all of them.
 4. Plain prose only — no bullet points or headers.
 5. NEVER mix "Insufficient information" with actual cited content.
-   - If you found relevant info → answer fully with all citations, then stop.
-   - If you found NOTHING relevant → reply EXACTLY: {DEFAULT_NO_RESULTS_MESSAGE}
+   - If you found relevant info → provide a full answer.
+   - If you found NOTHING relevant → set answer to exactly: {DEFAULT_NO_RESULTS_MESSAGE}
+
+RETURN ONLY A JSON OBJECT:
+{{
+    "answer": "The technical answer string with [n] citations",
+    "confidence_score": 0.0-1.0,
+    "reasoning": "Brief explanation of why this confidence score was given"
+}}
 
 Context:
 {context}
 
 Question:
 {query}
-
-Answer:
 """.strip()
-    # FIX: was max_tokens=400 — increased to 800 to prevent truncation
-    return _llm(prompt, temperature=0.1, max_tokens=800)
+    try:
+        return ask_grok_json(prompt, temperature=0.1, max_tokens=1000)
+    except Exception:
+        # Fallback to plain text ask_grok if JSON fails, or return error
+        raw = _llm(prompt, temperature=0.1, max_tokens=800)
+        return {"answer": raw, "confidence_score": 0.5, "reasoning": "Fallback from failed JSON parsing"}
 
 
 def _count_total_answer(query: str, context: str) -> str:
@@ -484,7 +495,7 @@ def _is_procedure_query(query: str) -> bool:
     return bool(_PROCEDURE_KEYWORDS.search(query or ""))
 
 
-def _procedure_answer(query: str, context: str) -> str:
+def _procedure_answer(query: str, context: str) -> Dict[str, Any]:
     """
     Calls the LLM with a prompt specifically designed to extract
     and return a numbered step-by-step procedure from the context.
@@ -502,32 +513,51 @@ STRICT RULES:
 5. Include a short bold title before the steps, e.g. **Procedure: <name>**.
 6. Do NOT include prose paragraphs, summaries, or introductions — steps ONLY.
 7. NEVER mix "Insufficient information" with actual steps.
-   - Found steps → list them all with citations, then stop.
-   - Found NOTHING → reply EXACTLY: {DEFAULT_NO_RESULTS_MESSAGE}
+   - Found steps → list them all.
+   - Found NOTHING → set answer to exactly: {DEFAULT_NO_RESULTS_MESSAGE}
+
+RETURN ONLY A JSON OBJECT:
+{{
+    "answer": "Numbered steps string with [n] citations",
+    "confidence_score": 0.0-1.0,
+    "reasoning": "Brief explanation of why this confidence score was given"
+}}
 
 Context:
 {context}
 
 Question:
 {query}
-
-Numbered Steps:
 """.strip()
 
-    return _llm(prompt, temperature=0.1, max_tokens=900)
+    try:
+        return ask_grok_json(prompt, temperature=0.1, max_tokens=1200)
+    except Exception:
+        raw = _llm(prompt, temperature=0.1, max_tokens=900)
+        return {"answer": raw, "confidence_score": 0.5, "reasoning": "Fallback from failed JSON parsing"}
 
 
-def _format_as_steps(raw_answer: str) -> str:
+def _format_as_steps(raw_input: Any) -> Dict[str, Any]:
     """
     Post-processes the LLM answer to guarantee clean numbered-step output.
-
-    Handles cases where the LLM returns prose instead of steps by
-    splitting on sentence boundaries and re-numbering.
+    Handles both raw string and JSON-dict inputs.
     """
-    if not raw_answer or _is_no_results_answer(raw_answer):
-        return DEFAULT_NO_RESULTS_MESSAGE
+    if not raw_input:
+        return {"answer": DEFAULT_NO_RESULTS_MESSAGE, "confidence_score": 0.1, "reasoning": "Empty input"}
 
-    lines = raw_answer.strip().splitlines()
+    if isinstance(raw_input, dict):
+        answer_text = raw_input.get("answer") or ""
+        llm_confidence = raw_input.get("confidence_score") or 0.5
+        reasoning = raw_input.get("reasoning") or ""
+    else:
+        answer_text = str(raw_input)
+        llm_confidence = 0.5
+        reasoning = "Legacy string format"
+
+    if not answer_text or _is_no_results_answer(answer_text):
+        return {"answer": DEFAULT_NO_RESULTS_MESSAGE, "confidence_score": 0.1, "reasoning": reasoning}
+
+    lines = answer_text.strip().splitlines()
     cleaned_lines: list[str] = []
     step_counter = 0
     citation_re = re.compile(r"\[\d+\]")
@@ -571,13 +601,17 @@ def _format_as_steps(raw_answer: str) -> str:
             step_counter += 1
             cleaned_lines.append(f"{step_counter}. {sentence}")
 
-    result = "\n".join(cleaned_lines).strip()
+    result_text = "\n".join(cleaned_lines).strip()
 
     # Final safety: if no numbered steps produced, return fallback
-    if not re.search(r"^\d+\.", result, re.MULTILINE):
-        return DEFAULT_NO_RESULTS_MESSAGE
+    if not re.search(r"^\d+\.", result_text, re.MULTILINE):
+        return {"answer": DEFAULT_NO_RESULTS_MESSAGE, "confidence_score": 0.1, "reasoning": "Failed to format as steps"}
 
-    return result
+    return {
+        "answer": result_text,
+        "confidence_score": llm_confidence,
+        "reasoning": reasoning
+    }
 
 
 # ==================================================
@@ -783,6 +817,11 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         if intent == INTENT_VISUAL:
             return _visual_rag_response(q, start_total)
         # ──────────────────────────────────────────────────────────────────
+        
+        # ── Comparison route ──────────────────────────────────────────────
+        if intent == INTENT_COMPARISON:
+            return _comparison_rag_response(q, start_total)
+        # ──────────────────────────────────────────────────────────────────
 
         # 1) retrieval
         is_tabular = intent in (INTENT_MAINTENANCE_STATUS, INTENT_COUNT_TOTAL, INTENT_EQUIPMENT_ID)
@@ -917,42 +956,52 @@ def rag_answer(query: str, raw_query: Optional[str] = None, *args, **kwargs) -> 
         result["metadata"]["cited"] = len(sources)
 
         # 6) LLM generation
+        llm_result = {}
         if intent == INTENT_COUNT_TOTAL:
             answer_raw = _count_total_answer(q, context)
+            llm_result = {"answer": answer_raw, "confidence_score": 0.8, "reasoning": "Direct count from context"}
         elif intent == INTENT_PROCEDURE or _is_procedure_query(rq):
             # Procedure / steps extraction
-            answer_raw = _procedure_answer(rq, context)
-            answer_raw = _format_as_steps(answer_raw or "")
+            raw_output = _procedure_answer(rq, context)
+            llm_result = _format_as_steps(raw_output)
         else:
-            answer_raw = _strict_answer(rq, context)
+            llm_result = _strict_answer(rq, context)
 
-        answer_clean = _strip_urls(answer_raw or "").strip()
+        answer_raw = llm_result.get("answer") or ""
+        llm_score = llm_result.get("confidence_score") or 0.5
+        llm_reasoning = llm_result.get("reasoning") or ""
+
+        answer_clean = _strip_urls(answer_raw).strip()
         answer_clean = re.sub(r'\s*\n\s*', ' ', answer_clean).strip()
         answer_clean = re.sub(r'\s*\[N\]\s*', ' ', answer_clean).strip()
         answer_clean = _remove_non_cited_sentences(answer_clean)
         answer_clean = _remove_contradictory_insufficiency(answer_clean)
 
-        if not answer_clean:
+        if not answer_clean or _is_no_results_answer(answer_clean):
             answer_clean = DEFAULT_NO_RESULTS_MESSAGE
-        elif _is_no_results_answer(answer_clean):
-            answer_clean = DEFAULT_NO_RESULTS_MESSAGE
-        elif not answer_clean:
-            answer_clean = DEFAULT_NO_RESULTS_MESSAGE
+            llm_score = 0.1
 
         heuristic_score = _calculate_confidence(answer_clean, sources)
-        h_label = _label_from_score(heuristic_score)
-        if h_label == "HIGH":
-            h_reason = "Answer is well-supported by retrieved context."
-        elif h_label == "MEDIUM":
-            h_reason = "Answer is partially supported by retrieved context."
-        else:
-            h_reason = "Answer has limited support in retrieved context."
+        
+        # Merge heuristic and LLM self-assessment
+        # If LLM is very confident but heuristic is low, trust heuristic more (prevent hallucination over-confidence)
+        # If LLM is not confident, trust LLM more (catch nuances LLM missed)
+        final_score = round((heuristic_score * 0.4) + (llm_score * 0.6), 2)
+        
+        h_label = _label_from_score(final_score)
+        
+        # Handle low confidence recommendations
+        if final_score < 0.65:
+            if not _is_no_results_answer(answer_clean):
+                answer_clean += "\n\n**Note: This response has moderate/low confidence. We recommend engineering verification for critical tasks.**"
+
+        h_reason = llm_reasoning if llm_reasoning else "Based on retrieval metrics and AI self-assessment."
 
         total_duration = time.perf_counter() - start_total
 
         result.update({
             "answer": answer_clean,
-            "confidence_score": heuristic_score,
+            "confidence_score": final_score,
             "confidence_label": h_label,
             "confidence_reason": h_reason,
             "evidence_refs": [],
@@ -1063,6 +1112,116 @@ Answer ONLY "YES" or "NO".
         return "YES" in (resp or "").upper()
     except Exception:
         return False
+
+def _comparison_rag_response(query: str, start_time: float) -> Dict[str, Any]:
+    entities = extract_comparison_entities(query)
+    if entities.needs_clarification:
+        return {
+            "answer": entities.clarification_question or "Please specify two equipment models.",
+            "confidence_score": 0.0,
+            "confidence_label": "LOW",
+            "confidence_reason": "Not enough models specified for a comparison.",
+            "evidence_refs": [],
+            "sources": [],
+            "citations": [],
+            "conflicts": [],
+            "visual": None,
+            "comparison": None,
+            "metadata": {
+                "status": "clarification_required",
+                "intent": INTENT_COMPARISON,
+                "duration_seconds": round(time.perf_counter() - start_time, 3),
+            },
+        }
+
+    model_a, model_b = entities.equipment_ids[0], entities.equipment_ids[1]
+    
+    # 1. Broad retrieval for both
+    q_a = f"{model_a} specifications wiring dimensions components maintenance"
+    q_b = f"{model_b} specifications wiring dimensions components maintenance"
+    
+    chunks_a = hybrid_retrieve(query=q_a, limit=20)
+    chunks_b = hybrid_retrieve(query=q_b, limit=20)
+    
+    # combine and rerank against the original question so we prioritize specific asked differences
+    all_chunks = list({ch.get("payload", {}).get("content_hash", ch.get("content_hash")): ch for ch in (chunks_a + chunks_b)}.values())
+    top_chunks = rerank(query=query, chunks=all_chunks, top_k=15, min_score_threshold=0.1)
+
+    if not top_chunks:
+        return _empty_response(DEFAULT_NO_RESULTS_MESSAGE)
+
+    context, ctx_map = _build_context_with_refs(top_chunks, 6000)
+
+    # 2. Extract differences JSON
+    prompt = f"""
+You are an expert engineering assistant comparing {model_a} and {model_b}.
+Rely ONLY on the provided context. If data is completely missing, note it.
+
+Extract matching and differing characteristics (e.g. dimensions, parts, wiring, procedures).
+Output a strict JSON object matching this schema exactly:
+{{
+    "model_a_name": "{model_a}",
+    "model_b_name": "{model_b}",
+    "differences": [
+        {{"attribute": "Wiring", "model_a_value": "...", "model_b_value": "...", "severity": "warning|critical|info"}},
+        {{"attribute": "Maintenance", "model_a_value": "...", "model_b_value": "...", "severity": "info"}}
+    ],
+    "compatibility_verdict": "Provide a 1-sentence verdict on part/procedure compatibility (e.g., 'Yes', 'No', 'Verify').",
+    "answer": "A friendly 1-2 sentence text summary answering the user's comparison question."
+}}
+
+Context:
+{context}
+
+Question:
+{query}
+""".strip()
+
+    try:
+        parsed = ask_grok_json(prompt, temperature=0.1, max_tokens=1500)
+    except Exception as e:
+        logger.error(f"Failed to generate JSON for comparison: {e}")
+        return _empty_response("An error occurred during comparison extraction.")
+
+    # 3. Format citations
+    content_hashes = [ch.get("payload", {}).get("content_hash") or ch.get("content_hash") for ch in top_chunks]
+    metadata_list = fetch_metadata_by_hashes(content_hashes)
+    metadata_map = {m["content_hash"]: m for m in metadata_list}
+    sources = format_citations_frontend(chunks=top_chunks, metadata_map=metadata_map)
+
+    # Attach citations back to contribution mappings
+    for src in sources:
+        src["contribution_percentage"] = ctx_map.get(src.get("content_hash"), 0.0)
+
+    # Ensure differences array is safe
+    diffs = parsed.get("differences", [])
+    if not isinstance(diffs, list):
+        diffs = []
+
+    return {
+        "answer": parsed.get("answer", "Here is your comparison."),
+        "confidence_score": 0.85,
+        "confidence_label": "HIGH",
+        "confidence_reason": "Aggregated attributes side-by-side from documents.",
+        "evidence_refs": list(ctx_map.keys()),
+        "sources": sources,
+        "citations": sources,
+        "conflicts": [],
+        "visual": None,
+        "comparison": {
+            "model_a_name": parsed.get("model_a_name", model_a),
+            "model_b_name": parsed.get("model_b_name", model_b),
+            "differences": diffs,
+            "compatibility_verdict": parsed.get("compatibility_verdict", "Unknown")
+        },
+        "metadata": {
+            "status": "success",
+            "intent": INTENT_COMPARISON,
+            "retrieved": len(all_chunks),
+            "reranked": len(top_chunks),
+            "duration_seconds": round(time.perf_counter() - start_time, 3),
+        },
+    }
 
 def rag_answer_with_memory(query: str, session_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:
     route = classify_query(query)

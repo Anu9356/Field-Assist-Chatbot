@@ -7,7 +7,9 @@ from .schema import (
     init_extended_schema,
     init_field_assist_schema,
     init_historical_jobs_table,
-    init_parts_schema
+    init_parts_schema,
+    init_discrepancy_table,
+    init_notifications_table
 )
 
 # Re-export from chunks
@@ -72,6 +74,21 @@ from .users import (
     create_user,
     get_user_by_email,
     get_user_by_id
+)
+
+# Re-export from discrepancies
+from .discrepancies import (
+    create_discrepancy,
+    list_discrepancies,
+    get_discrepancy_by_id,
+    update_discrepancy_status
+)
+
+# Re-export from notifications
+from .notifications import (
+    create_notification,
+    list_notifications,
+    mark_notification_read
 )
 
 
