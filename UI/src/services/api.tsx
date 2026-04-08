@@ -1,4 +1,4 @@
-import type { ChatSession, Message, ChatResponse, Document, Bookmark, SearchResult, WorkOrder } from '../types/index';
+import type { ChatSession, Message, ChatResponse, Document, Bookmark, SearchResult, WorkOrder, AppNotification } from '../types/index';
 
 // --- CONFIGURATION ---
 // Ensure this matches your running FastAPI URL
@@ -9,7 +9,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 const USE_MOCK_API = false;
 // --------------------------------------------------------------------------
 
-interface ApiService {
+export interface ApiService {
   // Chat
   getSessions(): Promise<ChatSession[]>;
   getSessionMessages(sessionId: string): Promise<Message[]>;
@@ -41,6 +41,25 @@ interface ApiService {
   getFieldAssistEquipment(workOrderId: string): Promise<{ equipment_id: string; equipment_name: string; model: string }>;
   getWorkOrderHistory(workOrderId: string): Promise<any>;
   ingestHistoricalJob(sessionId: string, payload: Record<string, any>): Promise<any>;
+
+  // Discrepancies
+  reportDiscrepancy(data: {
+    session_id: string;
+    work_order_id: string;
+    description: string;
+    reality_details?: string;
+    plan_details?: string;
+    priority?: string;
+  }): Promise<any>;
+  updateDiscrepancy(id: string, data: { status: string; resolution_guidance?: string }): Promise<any>;
+
+  // Data Entry Generic
+  getTableData(domain: string): Promise<{ results: any[] }>;
+  upsertTableData(domain: string, payload: Record<string, any>): Promise<{ status: string }>;
+
+  // Notifications
+  getNotifications(limit?: number, offset?: number): Promise<{ results: AppNotification[]; count: number }>;
+  markNotificationRead(notificationId: string): Promise<any>;
 }
 
 const normalizeSession = (session: any): ChatSession => {
@@ -70,6 +89,7 @@ const normalizeMessage = (message: any, index: number): Message => {
     feedback: message?.feedback,
     analysis: message?.analysis,
     visual: message?.visual ?? null,
+    comparison: message?.comparison ?? null,
   };
 };
 
@@ -110,6 +130,18 @@ class RealApiClient implements ApiService {
       throw err;
     }
   }
+  
+  // Data Entry APIs
+  async getTableData(domain: string): Promise<{ results: any[] }> {
+    return this.request<{ results: any[] }>(`/admin/table/${domain}`);
+  }
+
+  async upsertTableData(domain: string, payload: Record<string, any>): Promise<{ status: string }> {
+    return this.request<{ status: string }>(`/admin/table/${domain}`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
 
   async sendMessage(_sessionId: string, text: string): Promise<ChatResponse> {
     if (!_sessionId) {
@@ -137,13 +169,13 @@ class RealApiClient implements ApiService {
           })
           .filter(Boolean);
         if (outputs.length) return outputs.join('\n\n');
-        return JSON.stringify(val, null, 2);
+        return ''; // Don't stringify empty arrays like [{"output": ""}] to the UI
       }
       if (typeof val === 'object') {
         if (typeof val.output === 'string') return val.output;
         if (typeof val.message === 'string') return val.message;
         if (typeof val.error === 'string') return val.error;
-        return JSON.stringify(val, null, 2);
+        return ''; // Don't stringify empty objects
       }
       return String(val);
     };
@@ -161,6 +193,7 @@ class RealApiClient implements ApiService {
       timestamp: new Date().toISOString(),
       confidence_score: data.confidence_score,
       visual: data.visual ?? null,
+      comparison: data.comparison ?? null,
       // BUG FIX: Backend sends index/document_name/presigned_url — map correctly
       citations: (data.citations || []).map((c: any, i: number) => ({
         id: String(c.index ?? c.id ?? i),
@@ -309,6 +342,47 @@ class RealApiClient implements ApiService {
     return res;
   }
 
+  // --- DISCREPANCIES ---
+  async reportDiscrepancy(data: any) {
+    return this.request<any>('/discrepancy', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getDiscrepancies(params: any = {}) {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set('status', params.status);
+    if (params.work_order_id) qs.set('work_order_id', params.work_order_id);
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.offset) qs.set('offset', String(params.offset));
+    const res = await this.request<any>(`/discrepancies?${qs.toString()}`);
+    return { results: res?.results || [], count: res?.count ?? 0 };
+  }
+
+  async getDiscrepancyById(id: string) {
+    return this.request<any>(`/discrepancy/${id}`);
+  }
+
+  async updateDiscrepancy(id: string, data: any) {
+    return this.request<any>(`/discrepancy/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  }
+
+  // --- NOTIFICATIONS ---
+  async getNotifications(limit: number = 50, offset: number = 0) {
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    return this.request<{ results: AppNotification[]; count: number }>(`/notifications?${qs.toString()}`);
+  }
+
+  async markNotificationRead(notificationId: string) {
+    return this.request<any>(`/notifications/${notificationId}/read`, {
+      method: 'PATCH'
+    });
+  }
+
   // --- PLACEHOLDERS (Session mgmt if not ready on backend) ---
   async getSessions() { 
     const sessions = await this.request<any[]>('/chat/list');
@@ -364,22 +438,33 @@ class MockApiClient implements ApiService {
 
     return { message: aiMsg };
   }
-  wait(_arg0: number) {
-    throw new Error('Method not implemented.');
-  }
 
-  async submitFeedback(_msgId: string, _rating: 'positive' | 'negative', _reason?: string) { }
+  async reportDiscrepancy(_data: any) { return { status: 'mock' }; }
+  async getDiscrepancyById(_id: string) { return null; }
+  async getDiscrepancies(_params: any = {}) { return { results: [], count: 0 }; }
+  async updateDiscrepancy(_id: string, _data: any) { return { status: 'mock' }; }
+
+  // Notifications
+  async getNotifications(_limit: number = 50, _offset: number = 0) { return { results: [], count: 0 }; }
+  async markNotificationRead(_id: string) { return { status: 'mock' }; }
+
+  // Other missing methods
+  async getFieldAssistWorkOrders(_userId: number) { return { count: 0, work_orders: [] }; }
+  async getFieldAssistEquipment(_workOrderId: string) { return {} as any; }
+  async getWorkOrderHistory(_workOrderId: string) { return {}; }
+  async ingestHistoricalJob(_sessionId: string, _payload: Record<string, any>) { return {}; }
+  async listWorkOrders(_params: any = {}) { return { results: [], count: 0 }; }
+  async updateWorkOrderStatus(_workOrderId: string, _status: string) { return {} as any; }
+  async getDocumentViewUrl(_id: string) { return '#'; }
+  async uploadFiles(_files: File[]) { return []; }
   async getDocuments() { return []; }
-  async uploadFiles() { return []; }
-  async deleteDocument() { }
-  async updateDocument() { return {} as any; }
-  async getDocumentViewUrl() { return '#'; }
-  async listWorkOrders() { return { results: [], count: 0 }; }
-  async updateWorkOrderStatus() { return {} as any; }
-  async getFieldAssistWorkOrders() { return { count: 0, work_orders: [] }; }
-  async getFieldAssistEquipment() { return {} as any; }
-  async getWorkOrderHistory() { return {}; }
-  async ingestHistoricalJob() { return {}; }
+  async deleteDocument(_id: string) { }
+  async updateDocument(_id: string, _updates: Partial<Document>) { return {} as any; }
+  async submitFeedback(_msgId: string, _rating: 'positive' | 'negative', _reason?: string) { return; }
+
+  wait(ms: number) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
 }
 
 export const api = USE_MOCK_API ? new MockApiClient() : new RealApiClient();

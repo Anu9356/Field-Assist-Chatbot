@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import clsx from 'clsx';
 import { Menu, Settings, Mic, MessageSquare, Volume2, HelpCircle, CheckCircle, AlertTriangle } from 'lucide-react';
 import { use_voice } from '../../../context/voice_context';
+import { NotificationBell } from '../../../components/notification_bell/notification_bell';
 import styles from './chat_header.module.css'; 
 
 interface ChatHeaderProps {
@@ -12,6 +13,7 @@ interface ChatHeaderProps {
   onOpenMicTest: () => void;
   onEndChat: () => void;
   onLogout: () => void;
+  onNotificationClick?: (discrepancyId: string) => void;
 }
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({ 
@@ -22,6 +24,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onOpenMicTest,
   onEndChat,
   onLogout,
+  onNotificationClick
 }) => {
   const { browserInfo, volume, setVolume, rate, setRate, autoPlay, setAutoPlay } = use_voice();
   const [showSettings, setShowSettings] = useState(false);
@@ -73,6 +76,9 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
          <button onClick={onOpenHelp} className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors" title="Voice Guide">
             <HelpCircle className="w-5 h-5" />
          </button>
+
+         {/* Notifications */}
+         <NotificationBell onNotificationClick={onNotificationClick} />
 
          {/* Settings Button & Dropdown (FIXED) */}
          <div className="relative" ref={settingsRef}>

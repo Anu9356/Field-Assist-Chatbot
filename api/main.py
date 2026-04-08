@@ -16,6 +16,7 @@ import nltk
 from fastapi import FastAPI, Request, HTTPException, BackgroundTasks, Query, UploadFile, File, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from pypdf import PdfReader, PdfWriter
 
 from api.logger import get_logger
 from config import MINIO_BUCKET
@@ -66,7 +67,18 @@ from metadata.postgres_client import (
     init_historical_jobs_table,
     init_parts_schema,
     get_chat_session_status,
+    init_discrepancy_table,
+    create_discrepancy,
+    list_discrepancies,
+    get_discrepancy_by_id,
+    update_discrepancy_status,
+    init_notifications_table,
+    create_notification,
+    list_notifications,
+    mark_notification_read
 )
+
+from rag.discrepancy_handler import analyze_discrepancy
 
 from metadata.chat import (
     delete_chat_session,
@@ -80,7 +92,7 @@ from vectorstore.qdrant_client import (
 )
 
 from rag.rag_chain import rag_answer,rag_answer_with_memory
-from auth.dependencies import get_current_user
+from auth.dependencies import get_current_user, require_admin
 from api.auth_routes import router as auth_router
 
 from api.work_order_upload import router as admin_router
@@ -127,6 +139,18 @@ class ChatTitleUpdateRequest(BaseModel):
 class NewSessionRequest(BaseModel):
     user_id: Optional[str] = None
     title: Optional[str] = "New Chat"
+
+class DiscrepancyRequest(BaseModel):
+    session_id: Optional[str] = None
+    work_order_id: Optional[str] = None
+    description: str
+    reality_details: Optional[str] = None
+    plan_details: Optional[str] = None
+    priority: Optional[str] = "Normal"
+
+class DiscrepancyUpdate(BaseModel):
+    status: str
+    resolution_guidance: Optional[str] = None
 
 @app.post("/chat/new")
 def create_new_chat(title: Optional[str] = None, user=Depends(get_current_user)):
@@ -436,6 +460,131 @@ def remove_bookmark(bookmark_id: str, user=Depends(get_current_user)):
     return {"status": "deleted", "bookmark_id": bookmark_id}
 
 
+# --- DISCREPANCIES ---
+
+@app.post("/discrepancy")
+async def report_discrepancy(req: DiscrepancyRequest, user=Depends(get_current_user)):
+    user_id = user.get("user_id")
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    # 1. AI Analysis
+    analysis_result = analyze_discrepancy(
+        description=req.description,
+        reality_details=req.reality_details,
+        plan_details=req.plan_details,
+        session_id=req.session_id
+    )
+
+    # 2. Store in DB
+    discrepancy_id = create_discrepancy(
+        session_id=req.session_id,
+        work_order_id=req.work_order_id,
+        technician_id=int(user_id),
+        description=req.description,
+        reality_details=req.reality_details,
+        plan_details=req.plan_details,
+        priority=analysis_result.get("priority", req.priority),
+        resolution_guidance=analysis_result.get("guidance")
+    )
+
+    # 3. If AI suggests escalation, update status
+    is_escalated = analysis_result.get("should_escalate")
+    if is_escalated:
+        update_discrepancy_status(discrepancy_id, "Escalated")
+
+    # 4. Notify Admins
+    try:
+        create_notification(
+            message=f"New discrepancy reported by technician {user_id}." + (f" Auto-escalated." if is_escalated else ""),
+            discrepancy_id=str(discrepancy_id),
+            recipient_role="admin"
+        )
+    except Exception as e:
+        logger.error(f"Failed to create admin notification: {e}")
+
+    return {
+        "discrepancy_id": discrepancy_id,
+        "analysis": analysis_result.get("analysis"),
+        "guidance": analysis_result.get("guidance"),
+        "status": "Escalated" if analysis_result.get("should_escalate") else "Open",
+        "priority": analysis_result.get("priority", req.priority)
+    }
+
+@app.get("/discrepancies")
+def get_all_discrepancies(
+    status: Optional[str] = Query(None),
+    work_order_id: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1),
+    offset: int = Query(0, ge=0),
+    user=Depends(require_admin)
+):
+    results = list_discrepancies(limit=limit, offset=offset, status=status, work_order_id=work_order_id)
+    return {"results": results, "count": len(results)}
+
+@app.get("/discrepancy/{discrepancy_id}")
+def get_discrepancy(discrepancy_id: str, user=Depends(get_current_user)):
+    disc = get_discrepancy_by_id(discrepancy_id)
+    if not disc:
+        raise HTTPException(status_code=404, detail="Discrepancy not found")
+    return disc
+
+@app.patch("/discrepancy/{discrepancy_id}")
+def update_discrepancy(
+    discrepancy_id: str,
+    req: DiscrepancyUpdate,
+    user=Depends(require_admin)
+):
+    updated = update_discrepancy_status(
+        discrepancy_id=discrepancy_id,
+        status=req.status,
+        resolution_guidance=req.resolution_guidance
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Discrepancy not found")
+        
+    # Notify original technician
+    try:
+        disc = get_discrepancy_by_id(discrepancy_id)
+        if disc and disc.get("technician_id"):
+            create_notification(
+                message=f"Admin updated your discrepancy status to {req.status}.",
+                discrepancy_id=discrepancy_id,
+                recipient_id=int(disc["technician_id"])
+            )
+    except Exception as e:
+        logger.error(f"Failed to create technician notification: {e}")
+        
+    return {"status": "updated", "id": discrepancy_id}
+
+
+@app.get("/notifications")
+def get_notifications(
+    limit: int = Query(50, ge=1),
+    offset: int = Query(0, ge=0),
+    user=Depends(get_current_user)
+):
+    user_id = user.get("user_id")
+    role = user.get("role")
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+        
+    results = list_notifications(limit=limit, offset=offset, recipient_id=int(user_id), role=role)
+    return {"results": results, "count": len(results)}
+
+@app.patch("/notifications/{notification_id}/read")
+def read_notification(notification_id: str, user=Depends(get_current_user)):
+    user_id = user.get("user_id")
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+        
+    updated = mark_notification_read(notification_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return {"status": "updated", "id": notification_id}
+
+
+
 def ensure_nltk_nonfatal() -> bool:
     """
     In Docker you download punkt/punkt_tab in the Dockerfile.
@@ -469,7 +618,8 @@ def startup():
     init_user_table()
     init_field_assist_schema()
     init_historical_jobs_table()
-    init_parts_schema() 
+    init_discrepancy_table()
+    init_notifications_table()
     init_diagram_index()               # EPIC-04: diagram index table
     ensure_collection()
     ensure_bucket(MINIO_BUCKET)
@@ -531,11 +681,6 @@ def proxy_page(bucket: str = Query(...), key: str = Query(...), page: int = Quer
     # Guard: only PDFs can be page-extracted
     if not key.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail=f"Page extraction only supported for PDF files, got: {key}")
-
-    try:
-        from pypdf import PdfReader, PdfWriter
-    except ImportError:
-        from PyPDF2 import PdfReader, PdfWriter
 
     try:
         response = raw_minio_client.get_object(bucket, key)
@@ -848,6 +993,7 @@ def query_rag(
         "time_taken_seconds": timing.get("total_s"),
         "n8n_response": n8n_response,
         "visual": full.get("visual"),
+        "comparison": full.get("comparison"),
     }
 
 

@@ -452,3 +452,58 @@ def init_parts_schema():
             cur.execute(ddl_indexes)
         conn.commit()
     logger.info("inventory parts columns ensured")
+
+def init_discrepancy_table():
+    ddl_discrepancy = """
+    CREATE TABLE IF NOT EXISTS field_discrepancies (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        session_id UUID REFERENCES chat_sessions(id) ON DELETE SET NULL,
+        work_order_id TEXT,
+        technician_id INT REFERENCES users(id) ON DELETE SET NULL,
+        description TEXT NOT NULL,
+        reality_details TEXT,
+        plan_details TEXT,
+        status TEXT DEFAULT 'Open' CHECK (status IN ('Open', 'Escalated', 'Resolved')),
+        priority TEXT DEFAULT 'Normal' CHECK (priority IN ('Low', 'Normal', 'High', 'Critical')),
+        resolution_guidance TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    ALTER TABLE field_discrepancies DROP CONSTRAINT IF EXISTS field_discrepancies_work_order_id_fkey;
+    """
+    ddl_indexes = """
+    CREATE INDEX IF NOT EXISTS idx_field_discrepancies_session ON field_discrepancies(session_id);
+    CREATE INDEX IF NOT EXISTS idx_field_discrepancies_work_order ON field_discrepancies(work_order_id);
+    CREATE INDEX IF NOT EXISTS idx_field_discrepancies_status ON field_discrepancies(status);
+    """
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl_discrepancy)
+            cur.execute(ddl_indexes)
+        conn.commit()
+    logger.info("field_discrepancies table ensured")
+
+def init_notifications_table():
+    ddl_notifications = """
+    CREATE TABLE IF NOT EXISTS notifications (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        recipient_id INT REFERENCES users(id) ON DELETE CASCADE,
+        recipient_role TEXT,
+        message TEXT NOT NULL,
+        discrepancy_id UUID REFERENCES field_discrepancies(id) ON DELETE CASCADE,
+        is_read BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    """
+    ddl_indexes = """
+    CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_id);
+    CREATE INDEX IF NOT EXISTS idx_notifications_role ON notifications(recipient_role);
+    CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications(is_read);
+    """
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl_notifications)
+            cur.execute(ddl_indexes)
+        conn.commit()
+    logger.info("notifications table ensured")
