@@ -1,4 +1,5 @@
 import uuid
+import json
 from datetime import datetime, timedelta
 from psycopg2.extras import RealDictCursor
 from .db import _conn
@@ -15,11 +16,14 @@ def create_chat_session(*, title="New Chat", user_id=None, guest_id=None):
             cur.execute(q, (session_id, title, user_id, guest_id, expires_at))
     return session_id
 
-def insert_chat_message(session_id: str, role: str, content: str) -> None:
+def insert_chat_message(session_id: str, role: str, content) -> None:  # removed :str type hint
+    # Serialize full result dict to JSON string, plain text stored as-is
+    content_to_store = json.dumps(content) if isinstance(content, dict) else content
+
     q = "INSERT INTO chat_messages (id, session_id, role, content) VALUES (%s, %s, %s, %s);"
     with _conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(q, (str(uuid.uuid4()), session_id, role, content))
+            cur.execute(q, (str(uuid.uuid4()), session_id, role, content_to_store))
             cur.execute("UPDATE chat_sessions SET updated_at = NOW() WHERE id = %s;", (session_id,))
             # cur.execute(
     # "UPDATE chat_sessions SET expires_at = NOW() + INTERVAL '30 days' WHERE id = %s;",
