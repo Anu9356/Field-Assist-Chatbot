@@ -3,6 +3,7 @@
 import os
 import re
 import time
+import json
 from typing import Dict, Any, List, Optional, Tuple
 from rag.memory_manager import MemoryManager
 from rag.field_assist_classifier import classify_query, ROUTE_DB, ROUTE_RAG
@@ -1254,30 +1255,73 @@ def rag_answer_with_memory(query: str, session_id: str, user_id: Optional[str] =
     insert_chat_message(session_id, "user", query)
     memory_manager.update_memory(session_id, "user", query)
 
-    # 5. Run RAG
-    result = rag_answer(retrieval_query, query)
-
-    # 6. If DB route, also call field-assist n8n webhook and attach response
-    n8n_response = None
+   # 5. ROUTE_DB — n8n only, skip RAG
     if route == ROUTE_DB:
-        n8n_payload = {
-            "session_id": session_id,
-            "query": query,
-            "user_id": user_id,
-        }
+        n8n_response = None
         try:
-            n8n_response = send_to_n8n_field_assist(n8n_payload)
+            n8n_response = send_to_n8n_field_assist({
+                "session_id": session_id,
+                "query": query,
+                "user_id": user_id,
+            })
         except Exception as e:
             logger.error("Failed to send request to n8n field-assist", extra={"error": str(e)})
-            n8n_response = None
 
+        # Extract clean answer text
+        n8n_answer = ""
+        if n8n_response:
+            n8n_answer = (
+                n8n_response.get("output")
+                or n8n_response.get("answer")
+                or n8n_response.get("text")
+                or n8n_response.get("message")
+                or ""
+            )
+            # Unwrap if n8n returned a stringified dict
+            if n8n_answer and n8n_answer.strip().startswith("{"):
+                try:
+                    parsed = json.loads(n8n_answer)
+                    n8n_answer = parsed.get("output") or parsed.get("answer") or n8n_answer
+                except Exception:
+                    pass
+
+        # Build full structured result — same shape as RAG pipeline
+        n8n_result = {
+            "answer":           n8n_answer or "No response from field assist.",
+            "confidence_score": 1.0,
+            "confidence_label": "HIGH",
+            "confidence_reason": "Response from field assist database.",
+            "evidence_refs":    [],
+            "sources":          [],
+            "citations":        [],
+            "conflicts":        [],
+            "visual":           None,
+            "route":            route,
+            "db_response":      n8n_response,
+            "metadata": {
+                "status":           "success" if n8n_answer else "no_results",
+                "intent":           "DB",
+                "retrieved":        0,
+                "expanded":         0,
+                "reranked":         0,
+                "cited":            0,
+                "duration_seconds": 0.0,
+            },
+        }
+
+        # Store full structured result dict in DB, plain text in memory
+        insert_chat_message(session_id, "assistant", n8n_result)
+        memory_manager.update_memory(session_id, "assistant", n8n_answer)
+
+        return n8n_result
+
+    # 6. ROUTE_RAG — run full pipeline
+    result = rag_answer(retrieval_query, query)
     result["route"] = route
-    result["db_response"] = n8n_response
+    result["db_response"] = None
 
-    answer = result.get("answer", "")
-
-    # 7. Store assistant response
-    insert_chat_message(session_id, "assistant", answer)
-    memory_manager.update_memory(session_id, "assistant", answer)
+    # Store full structured result dict in DB, plain text in memory
+    insert_chat_message(session_id, "assistant", result)
+    memory_manager.update_memory(session_id, "assistant", result.get("answer", ""))
 
     return result
