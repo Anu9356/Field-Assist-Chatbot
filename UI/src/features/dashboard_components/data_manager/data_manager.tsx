@@ -101,6 +101,15 @@ const DOMAIN_SCHEMAS: Record<string, { label: string, columns: { key: string, la
       { key: 'estimated_hrs', label: 'Est Hrs', type: 'number' },
       { key: 'special_notes', label: 'Notes' }
     ]
+  },
+  users: {
+    label: 'Users',
+    columns: [
+      { key: 'id', label: 'User ID', isPk: true, type: 'number' },
+      { key: 'name', label: 'Name' },
+      { key: 'email', label: 'Email' },
+      { key: 'role', label: 'Role' }
+    ]
   }
 };
 
