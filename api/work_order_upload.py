@@ -18,6 +18,7 @@ ALLOWED_TABLES = {
     "inventory": {"table": "inventory", "pk": ["item_id"]},
     "procedure_materials": {"table": "procedure_materials", "pk": ["procedure_id", "item_id"]},
     "work_orders": {"table": "work_orders", "pk": ["work_order_id"]},
+    "users": {"table": "users", "pk": ["id"]},
 }
 
 @router.get("/table/{domain}")
@@ -52,8 +53,38 @@ async def upsert_table_data(domain: str, payload: Dict[str, Any] = Body(...)):
     table_name = table_info["table"]
     pk = table_info["pk"]
         
+    if domain == "users" and (payload.get("id") is None or str(payload.get("id")).strip() == ""):
+        payload.pop("id", None)
+        pk = []
+
     for p in pk:
-        if payload.get(p) is None:
+        if payload.get(p) is None or str(payload.get(p)).strip() == "":
+            raise HTTPException(status_code=400, detail=f"Missing primary key field: {p}")
+            
+    if domain == "users":
+        user_id = payload.get("id")
+        is_new_user = False
+        if not user_id:
+            is_new_user = True
+        else:
+            with _conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1 FROM users WHERE id = %s", (user_id,))
+                    if not cur.fetchone():
+                        is_new_user = True
+                        
+        if is_new_user:
+            if "name" in payload and "password_hash" not in payload:
+                from auth.password import hash_password
+                name = str(payload["name"])
+                default_pw = f"{name.capitalize()}@123"
+                payload["password_hash"] = hash_password(default_pw)
+            
+            if "created_at" not in payload:
+                from datetime import datetime
+                payload["created_at"] = datetime.utcnow().isoformat()
+
+        if False:
             raise HTTPException(status_code=400, detail=f"Missing primary key field: {p}")
             
     # Clean payload to avoid SQL injection on columns or un-mapped fields
@@ -80,7 +111,10 @@ async def upsert_table_data(domain: str, payload: Dict[str, Any] = Body(...)):
     else:
         conflict_action = "DO NOTHING"
     
-    sql = f"INSERT INTO {table_name} ({cols_str}) VALUES ({placeholders}) ON CONFLICT ({pk_str}) {conflict_action}"
+    if pk_str:
+        sql = f"INSERT INTO {table_name} ({cols_str}) VALUES ({placeholders}) ON CONFLICT ({pk_str}) {conflict_action}"
+    else:
+        sql = f"INSERT INTO {table_name} ({cols_str}) VALUES ({placeholders})"
     
     try:
         with _conn() as conn:
