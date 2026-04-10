@@ -5,7 +5,7 @@ import os
 import time
 import json
 from urllib.parse import unquote_plus
-from typing import List, Optional, Dict
+from typing import List, Optional, Dict, Any
 import re
 from datetime import datetime
 from job_history.job_embedder import embed_job
@@ -216,9 +216,114 @@ def list_chats(user=Depends(get_current_user)):
 @app.get("/chat/{session_id}/history")
 def get_chat_history(session_id: str, user=Depends(get_current_user)):
     history = get_full_chat_history(session_id)
+
+    def _maybe_json(val):
+        if isinstance(val, (dict, list)):
+            return val
+        if isinstance(val, str):
+            try:
+                return json.loads(val)
+            except Exception:
+                return val
+        return val
+
+    def _format_db_response(val: Any) -> str:
+        if not val:
+            return ""
+        if isinstance(val, str):
+            return val
+        if isinstance(val, list):
+            outputs = []
+            for item in val:
+                if isinstance(item, str):
+                    outputs.append(item)
+                elif isinstance(item, dict):
+                    if isinstance(item.get("output"), str):
+                        outputs.append(item.get("output"))
+                    elif isinstance(item.get("message"), str):
+                        outputs.append(item.get("message"))
+                    elif isinstance(item.get("error"), str):
+                        outputs.append(item.get("error"))
+            return "\n\n".join([o for o in outputs if o])
+        if isinstance(val, dict):
+            if isinstance(val.get("output"), str):
+                return val.get("output")
+            if isinstance(val.get("message"), str):
+                return val.get("message")
+            if isinstance(val.get("error"), str):
+                return val.get("error")
+            return ""
+        return str(val)
+
+    def _format_citations(citations: Any, highlighted_pdf_url: Optional[str]):
+        out = []
+        if not isinstance(citations, list):
+            return out
+        for i, c in enumerate(citations):
+            if not isinstance(c, dict):
+                continue
+            out.append({
+                "id": str(c.get("index") or c.get("id") or i),
+                "doc_name": c.get("document_name") or c.get("doc_name") or "Unknown",
+                "page_number": c.get("page_number"),
+                "preview_text": c.get("preview_text") or c.get("text"),
+                "file_url": c.get("file_url") or highlighted_pdf_url,
+            })
+        return out
+
+    messages = []
+    for m in history:
+        role = m.get("role")
+        raw_content = m.get("content")
+        parsed = _maybe_json(raw_content)
+
+        if role == "assistant" and isinstance(parsed, dict):
+            db_text = _format_db_response(parsed.get("db_response"))
+            answer_text = parsed.get("answer") or ""
+            combined = f"{db_text}\n\n{answer_text}" if db_text else answer_text
+
+            citations_raw = parsed.get("citations") or parsed.get("sources") or []
+            citations = _format_citations(citations_raw, parsed.get("highlighted_pdf_url"))
+
+            # Best-effort analysis for UI (mirrors sendMessage behavior)
+            analysis = None
+            db_resp = parsed.get("db_response")
+            if isinstance(db_resp, dict):
+                analysis = (
+                    db_resp.get("output")
+                    or db_resp.get("answer")
+                    or db_resp.get("text")
+                    or db_resp.get("message")
+                    or json.dumps(db_resp, indent=2)
+                )
+            elif isinstance(db_resp, list):
+                analysis = _format_db_response(db_resp) or None
+            elif isinstance(db_resp, str):
+                analysis = db_resp
+
+            messages.append({
+                "id": m.get("id"),
+                "role": "assistant",
+                "content": combined,
+                "created_at": m.get("created_at"),
+                "citations": citations,
+                "conflicts": parsed.get("conflicts"),
+                "confidence_score": parsed.get("confidence_score"),
+                "analysis": analysis,
+                "visual": parsed.get("visual"),
+                "comparison": parsed.get("comparison"),
+            })
+        else:
+            messages.append({
+                "id": m.get("id"),
+                "role": role,
+                "content": parsed if isinstance(parsed, str) else (raw_content or ""),
+                "created_at": m.get("created_at"),
+            })
+
     return {
         "session_id": session_id,
-        "messages": history
+        "messages": messages
     }
 
 

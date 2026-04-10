@@ -1270,13 +1270,31 @@ def rag_answer_with_memory(query: str, session_id: str, user_id: Optional[str] =
         # Extract clean answer text
         n8n_answer = ""
         if n8n_response:
-            n8n_answer = (
-                n8n_response.get("output")
-                or n8n_response.get("answer")
-                or n8n_response.get("text")
-                or n8n_response.get("message")
-                or ""
-            )
+            if isinstance(n8n_response, list):
+                # Some n8n workflows return a list of items
+                n8n_answer = " ".join(
+                    [
+                        (
+                            item.get("output")
+                            or item.get("answer")
+                            or item.get("text")
+                            or item.get("message")
+                            or ""
+                        )
+                        for item in n8n_response
+                        if isinstance(item, dict)
+                    ]
+                ).strip()
+            elif isinstance(n8n_response, dict):
+                n8n_answer = (
+                    n8n_response.get("output")
+                    or n8n_response.get("answer")
+                    or n8n_response.get("text")
+                    or n8n_response.get("message")
+                    or ""
+                )
+            else:
+                n8n_answer = str(n8n_response)
             # Unwrap if n8n returned a stringified dict
             if n8n_answer and n8n_answer.strip().startswith("{"):
                 try:

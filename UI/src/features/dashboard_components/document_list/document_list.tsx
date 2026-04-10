@@ -49,6 +49,13 @@ export const DocumentList: React.FC<Props> = ({ documents, onRefresh, onUpdate }
   const [editingDoc, setEditingDoc] = useState<Document | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  // Match technician viewer behavior: swap internal Docker URL for localhost.
+  const getCleanUrl = (rawUrl: string | undefined | null) => {
+    if (!rawUrl) return null;
+    const baseUrl = rawUrl.split('?')[0];
+    return baseUrl.replace('http://minio:9000', 'http://localhost:9000');
+  };
+
   // Sorting Logic
   const filteredDocs = useMemo(() => {
     let docs = documents.filter(d => d.name.toLowerCase().includes(filter.toLowerCase()));
@@ -67,8 +74,9 @@ export const DocumentList: React.FC<Props> = ({ documents, onRefresh, onUpdate }
   };
 
   const handleView = (doc: Document) => {
-    if (doc.file_url) {
-      window.open(doc.file_url, '_blank', 'noopener,noreferrer');
+    const cleanFileUrl = getCleanUrl(doc.file_url);
+    if (cleanFileUrl) {
+      window.open(cleanFileUrl, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -119,7 +127,9 @@ export const DocumentList: React.FC<Props> = ({ documents, onRefresh, onUpdate }
           </tr>
         </thead>
         <tbody>
-          {filteredDocs.map(doc => (
+          {filteredDocs.map(doc => {
+            const cleanFileUrl = getCleanUrl(doc.file_url);
+            return (
             <tr key={doc.id} style={{ opacity: deletingId === doc.id ? 0.5 : 1 }}>
               <td className={styles.td}>
                 <div className="font-medium" title={doc.name}>{doc.name}</div>
@@ -146,8 +156,8 @@ export const DocumentList: React.FC<Props> = ({ documents, onRefresh, onUpdate }
                 <button 
                   className={styles.actionBtn} 
                   onClick={() => handleView(doc)}
-                  disabled={!doc.file_url}
-                  style={{ opacity: doc.file_url ? 1 : 0.5 }}
+                  disabled={!cleanFileUrl}
+                  style={{ opacity: cleanFileUrl ? 1 : 0.5 }}
                 >
                   <Eye size={16} />
                 </button>
@@ -171,7 +181,7 @@ export const DocumentList: React.FC<Props> = ({ documents, onRefresh, onUpdate }
                 </button>
               </td>
             </tr>
-          ))}
+          )})}
         </tbody>
       </table>
 
