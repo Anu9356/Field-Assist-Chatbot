@@ -6,6 +6,7 @@ from .db import _conn
 logger = get_logger("metadata.documents")
 
 def insert_document(document_id: str, document_name: str, bucket: str, object_key: str, etag: str, domain: str) -> None:
+    """Insert or update a document row."""
     q = """
     INSERT INTO documents (document_id, document_name, bucket, object_key, etag, domain, created_at, updated_at)
     VALUES (%(document_id)s, %(document_name)s, %(bucket)s, %(object_key)s, %(etag)s, %(domain)s, NOW(), NOW())
@@ -22,6 +23,7 @@ def insert_document(document_id: str, document_name: str, bucket: str, object_ke
     logger.info("Document metadata inserted/updated", extra={"document_id": document_id})
 
 def fetch_related_document_ids(document_ids: List[str]) -> List[str]:
+    """Fetch related document ids via document_relationships."""
     if not document_ids: return []
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -38,6 +40,7 @@ def fetch_related_document_ids(document_ids: List[str]) -> List[str]:
     return [r[0] for r in rows if r[0] not in document_ids]
 
 def fetch_domains_by_document_ids(document_ids: List[str]) -> Dict[str, str]:
+    """Return a mapping of document_id to domain."""
     if not document_ids: return {}
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -45,6 +48,7 @@ def fetch_domains_by_document_ids(document_ids: List[str]) -> Dict[str, str]:
             return {row[0]: row[1] for row in (cur.fetchall() or [])}
 
 def delete_document_cascade(object_key: str, delete_vectors_callback=None) -> Dict[str, Any]:
+    """Cascade delete a document and related records by object key."""
     result = {
         "object_key": object_key,
         "deleted": {"chunk_metadata": 0, "document_relationships": 0, "document_equipment": 0, "documents": 0, "orphaned_equipment": 0, "vectors": 0},

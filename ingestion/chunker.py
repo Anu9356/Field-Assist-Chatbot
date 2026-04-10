@@ -25,6 +25,7 @@ _SPEC_SIGNAL_RE = re.compile(
 )
 
 def _ensure_nltk_punkt() -> bool:
+    """Check for NLTK punkt resources; return False if missing."""
     try:
         nltk.data.find("tokenizers/punkt")
         return True
@@ -38,9 +39,11 @@ def _ensure_nltk_punkt() -> bool:
         return False
 
 def _count_words(text: str) -> int:
+    """Count whitespace-separated words in a string."""
     return len((text or "").split())
 
 def _split_into_sentences(text: str) -> List[str]:
+    """Split text into sentences using NLTK when available, else regex."""
     if not text or not text.strip():
         return []
     if _ensure_nltk_punkt():
@@ -51,6 +54,7 @@ def _split_into_sentences(text: str) -> List[str]:
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
 
 def _extract_table_blocks(text: str) -> List[str]:
+    """Split text into blocks, keeping table sections intact."""
     if not _TABLE_START_RE.search(text or ""):
         return [text.strip()] if (text or "").strip() else []
 
@@ -108,6 +112,7 @@ def split_document(
     overlap_words: int = None,
     min_words: int = None,
 ) -> List[str]:
+    """Chunk a document into overlapping word windows with table handling."""
     max_words = max_words or CHUNK_MAX_WORDS
     overlap_words = overlap_words or CHUNK_OVERLAP_WORDS
     min_words = min_words or CHUNK_MIN_WORDS

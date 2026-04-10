@@ -13,6 +13,7 @@ def create_discrepancy(
     priority: str = "Normal",
     resolution_guidance: str = None
 ):
+    """Insert a new discrepancy and return its id."""
     discrepancy_id = str(uuid.uuid4())
     q = """
     INSERT INTO field_discrepancies (
@@ -36,6 +37,7 @@ def list_discrepancies(
     status: str = None,
     work_order_id: str = None
 ):
+    """List discrepancies with optional status/work-order filters."""
     where = []
     params = []
     if status:
@@ -68,6 +70,7 @@ def list_discrepancies(
             return cur.fetchall() or []
 
 def get_discrepancy_by_id(discrepancy_id: str):
+    """Fetch a discrepancy row by id."""
     q = """
     SELECT 
         d.id, d.session_id, d.work_order_id, d.technician_id, 
@@ -85,6 +88,7 @@ def get_discrepancy_by_id(discrepancy_id: str):
             return cur.fetchone()
 
 def update_discrepancy_status(discrepancy_id: str, status: str, resolution_guidance: str = None):
+    """Update discrepancy status and optional guidance."""
     q = """
     UPDATE field_discrepancies
     SET status = %s, 

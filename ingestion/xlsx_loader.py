@@ -19,6 +19,7 @@ logger = get_logger("ingestion.xlsx_loader")
 
 
 def _cell_str(val) -> str:
+    """Normalize Excel cell values into plain strings."""
     if val is None:
         return ""
     # Normalise date/datetime to ISO string (openpyxl returns these for date cells)
@@ -53,11 +54,13 @@ def _make_nl_row(header: List[str], row: List[str]) -> str:
 
 
 def _is_real_data_row(row: List[str]) -> bool:
+    """Return True if a row looks like real data (not a header/empty row)."""
     filled = [c for c in row if c and c not in ("None", "nan", "-", "")]
     return len(filled) >= 2
 
 
 def _to_float(val: str) -> float:
+    """Convert a string to float, returning -1.0 on failure."""
     try:
         return float(val.replace(",", "").strip())
     except Exception:
@@ -65,6 +68,7 @@ def _to_float(val: str) -> float:
 
 
 def _build_summary(data_rows: List[List[str]], header: List[str], sheet_name: str) -> str:
+    """Build a natural-language summary for a worksheet."""
     if not data_rows:
         return ""
 
@@ -182,6 +186,7 @@ def _build_summary(data_rows: List[List[str]], header: List[str], sheet_name: st
 
 
 def load_xlsx(path: str) -> List[Dict[str, Any]]:
+    """Load an Excel workbook into summary and row-level chunks."""
     start = time.perf_counter()
     path_obj = Path(path).resolve()
 

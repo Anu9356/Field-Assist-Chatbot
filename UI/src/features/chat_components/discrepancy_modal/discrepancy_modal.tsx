@@ -12,6 +12,16 @@ interface DiscrepancyModalProps {
   onSuccess: (analysis: any) => void;
 }
 
+/**
+ * *
+ *  * Discrepancy Modal functionality.
+ *  * @param {any} { 
+ *   isOpen, onClose, sessionId, workOrderId, onSuccess 
+ * } - The { 
+ *   isOpen, onClose, sessionId, workOrderId, onSuccess 
+ * } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const DiscrepancyModal: React.FC<DiscrepancyModalProps> = ({ 
   isOpen, onClose, sessionId, workOrderId, onSuccess 
 }) => {

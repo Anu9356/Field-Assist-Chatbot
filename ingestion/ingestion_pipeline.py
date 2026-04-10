@@ -40,15 +40,18 @@ _DIAGRAM_MIN_TEXT_TYPES  = 1  # at least 1 diagram-type keyword in text
 
 
 def _hash_text(text: str) -> str:
+    """Return a stable SHA-256 hash for the given text."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _doc_id(bucket: str, object_key: str, etag: str) -> str:
+    """Create a short deterministic document id from storage identifiers."""
     raw = f"{bucket}|{object_key}|{etag}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def _is_real_section(section: str) -> bool:
+    """Validate that a section title is meaningful."""
     return bool(section) and section != "Unknown Section"
 
 
@@ -111,6 +114,7 @@ def _is_diagram_page(page: Dict[str, Any], text: str, document_name: str = "") -
 
 
 def ingest_document(file_path: str, metadata: Dict[str, Any]):
+    """Ingest a document: chunk, embed, store vectors, and update metadata."""
     pages = load_document(file_path)
     logger.info(
         "Loaded pages",
@@ -440,6 +444,7 @@ def ingest(
     etag: str = "",
     **extra_metadata,
 ):
+    """Public ingestion entrypoint with normalized metadata."""
     resolved_object_key = object_key or document_name or os.path.basename(file_path)
     resolved_document_name = resolved_object_key
 

@@ -9,6 +9,7 @@ from api.logger import get_logger
 logger = get_logger("metadata.db")
 
 def _build_dsn() -> str:
+    """Build a Postgres DSN from env vars or POSTGRES_URL."""
     dsn = (os.getenv("POSTGRES_URL") or "").strip()
     if dsn: return dsn
     host = os.getenv("POSTGRES_HOST", "postgres")
@@ -22,6 +23,7 @@ _DSN: str = _build_dsn()
 _pool: Optional[psycopg2_pool.SimpleConnectionPool] = None
 
 def _get_pool() -> psycopg2_pool.SimpleConnectionPool:
+    """Return (and lazily initialize) the global connection pool."""
     global _pool
     if _pool is None:
         try:
@@ -34,6 +36,7 @@ def _get_pool() -> psycopg2_pool.SimpleConnectionPool:
 
 @contextmanager
 def _conn():
+    """Yield a pooled connection with automatic commit/rollback."""
     pool = _get_pool()
     conn = pool.getconn()
     try:

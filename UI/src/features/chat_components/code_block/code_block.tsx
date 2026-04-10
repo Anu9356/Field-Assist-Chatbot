@@ -9,6 +9,12 @@ interface CodeBlockProps {
   value: string;
 }
 
+/**
+ * *
+ *  * Code Block functionality.
+ *  * @param {any} { language, value } - The { language, value } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const CodeBlock: React.FC<CodeBlockProps> = ({ language, value }) => {
   const [copied, setCopied] = useState(false);
 

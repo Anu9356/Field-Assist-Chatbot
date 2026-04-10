@@ -36,7 +36,14 @@ const COLORS = {
 
 // ── Small sub-components ─────────────────────────────────────────────────
 
+/**
+ * *
+ *  * Tag Badge component.
+ *  * @param {{ label: string }} { label } - The { label } parameter.
+ *  * @returns {any} The computed result.
+ */
 function TagBadge({ label }: { label: string }) {
+  /** Render a small tag pill. */
   return (
     <span className={`inline-block text-xs px-2 py-0.5 rounded-full mr-1 mb-1 font-mono ${COLORS.tag}`}>
       {label}
@@ -44,6 +51,27 @@ function TagBadge({ label }: { label: string }) {
   );
 }
 
+/**
+ * *
+ *  * Icon Btn component.
+ *  * @param {{
+ *   onClick?: () => void;
+ *   title?: string;
+ *   children: ReactNode;
+ *   disabled?: boolean;
+ * }} {
+ *   onClick,
+ *   title,
+ *   children,
+ *   disabled,
+ * } - The {
+ *   onClick,
+ *   title,
+ *   children,
+ *   disabled,
+ * } parameter.
+ *  * @returns {any} The computed result.
+ */
 function IconBtn({
   onClick,
   title,
@@ -55,6 +83,7 @@ function IconBtn({
   children: ReactNode;
   disabled?: boolean;
 }) {
+  /** Icon-only button with consistent sizing and hover states. */
   return (
     <button
       onClick={onClick}
@@ -75,6 +104,7 @@ const API_BASE = (import.meta as any).env?.VITE_API_URL || "http://localhost:800
 
 /** Resolve proxy-relative URLs to absolute so the iframe can load them */
 function resolveUrl(url?: string): string | undefined {
+  /** Resolve proxy-relative URLs to absolute API URLs. */
   if (!url) return undefined;
   // /proxy/file?... → http://localhost:8000/proxy/file?...
   if (url.startsWith("/")) return `${API_BASE}${url}`;
@@ -85,6 +115,7 @@ function resolveUrl(url?: string): string | undefined {
  * Handles both direct URLs (ending in .pdf) and proxy URLs
  * like /proxy/file?bucket=...&key=Safety-Manual.pdf */
 function isPdf(url?: string): boolean {
+  /** Return true if the URL resolves to a PDF resource. */
   if (!url) return false;
   const lower = url.toLowerCase();
   // Check path before query string
@@ -98,6 +129,7 @@ function isPdf(url?: string): boolean {
 
 /** The URL already points to the exact page via /proxy/page?page=N — just return it as-is. */
 function pdfPageUrl(url: string, pageNumber?: number): string {
+  /** Return the best PDF page URL (already page-specific). */
   return url;
 }
 
@@ -107,7 +139,14 @@ const MIN_SCALE = 0.5;
 const MAX_SCALE = 6.0;
 const ZOOM_STEP = 0.25;
 
+/**
+ * *
+ *  * Diagram Canvas component.
+ *  * @param {{ src?: string; alt?: string; pageNumber?: number }} { src, alt, pageNumber } - The { src, alt, pageNumber } parameter.
+ *  * @returns {any} The computed result.
+ */
 function DiagramCanvas({ src, alt, pageNumber }: { src?: string; alt?: string; pageNumber?: number }) {
+  /** Zoom/pan canvas that renders either a PDF iframe or an image. */
   const [scale, setScale]   = useState(1);
   const [pos,   setPos]     = useState({ x: 0, y: 0 });
   const dragging = useRef(false);
@@ -251,6 +290,24 @@ function DiagramCanvas({ src, alt, pageNumber }: { src?: string; alt?: string; p
 
 // ── Thumbnail strip ──────────────────────────────────────────────────────
 
+/**
+ * *
+ *  * Thumbnail Strip component.
+ *  * @param {{
+ *   results: VisualResult[];
+ *   activeIdx: number;
+ *   onSelect: (idx: number) => void;
+ * }} {
+ *   results,
+ *   activeIdx,
+ *   onSelect,
+ * } - The {
+ *   results,
+ *   activeIdx,
+ *   onSelect,
+ * } parameter.
+ *  * @returns {any} The computed result.
+ */
 function ThumbnailStrip({
   results,
   activeIdx,
@@ -260,6 +317,7 @@ function ThumbnailStrip({
   activeIdx: number;
   onSelect: (idx: number) => void;
 }) {
+  /** Render page thumbnails for multi-result navigation. */
   if (!results || results.length <= 1) return null;
   return (
     <div className="flex gap-2 overflow-x-auto pb-1 px-1 scrollbar-hide">
@@ -291,6 +349,21 @@ function ThumbnailStrip({
 
 // ── Main component ───────────────────────────────────────────────────────
 
+/**
+ * *
+ *  * Diagram Viewer component.
+ *  * @param {{
+ *   visual?: VisualResponse | null;
+ *   onClose?: () => void;
+ * }} {
+ *   visual,
+ *   onClose,
+ * } - The {
+ *   visual,
+ *   onClose,
+ * } parameter.
+ *  * @returns {any} The computed result.
+ */
 export function DiagramViewer({
   visual,
   onClose,
@@ -298,6 +371,7 @@ export function DiagramViewer({
   visual?: VisualResponse | null;
   onClose?: () => void;
 }) {
+  /** Main diagram viewer with navigation, metadata, and actions. */
   const [activeIdx, setActiveIdx] = useState(0);
 
   const results: VisualResult[] = visual?.results || [];

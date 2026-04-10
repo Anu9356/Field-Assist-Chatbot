@@ -255,6 +255,7 @@ def _build_answer_text(
     entities: VisualEntityResult,
     results: List[Dict[str, Any]],
 ) -> str:
+    """Build a human-readable summary line for visual results."""
     dtype_label = " / ".join(entities.diagram_types) if entities.diagram_types else "diagram"
     eq_label = ", ".join(entities.equipment_ids) if entities.equipment_ids else "the requested equipment"
 
@@ -284,6 +285,7 @@ def _not_found_text(
     entities: VisualEntityResult,
     suggestions: List[Dict[str, Any]],
 ) -> str:
+    """Build a not-found response with optional suggestions."""
     eq_label = ", ".join(entities.equipment_ids) if entities.equipment_ids else "the requested equipment"
     dtype_label = " / ".join(entities.diagram_types) if entities.diagram_types else "diagram"
     msg = (

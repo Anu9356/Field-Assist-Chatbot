@@ -9,6 +9,13 @@ import type { JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 // 1. Create a Protected Route Component
+/**
+ * Guarded route wrapper with optional admin-only access.
+ * @param {Object} props - The component props.
+ * @param {JSX.Element} props.children - The child components to render if authenticated.
+ * @param {boolean} [props.requireAdmin=false] - Whether the route requires admin privileges.
+ * @returns {JSX.Element} The rendered component or a navigation redirect.
+ */
 const ProtectedRoute = ({ children, requireAdmin = false }: { children: JSX.Element, requireAdmin?: boolean }) => {
   const { isAuthenticated, isAdmin } = useAuth();
 
@@ -22,6 +29,10 @@ import { useState } from 'react';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
+/**
+ * Login/register UI with guest access support.
+ * @returns {JSX.Element} The authentication UI.
+ */
 const Login = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -32,6 +43,11 @@ const Login = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  /**
+   * Submit login/register flow and persist auth on success.
+   * @param {React.FormEvent} e - The form submission event.
+   * @returns {Promise<void>} Resolves when the authentication is successful.
+   */
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -60,6 +76,10 @@ const Login = () => {
     }
   };
 
+  /**
+   * Create a guest session and route to chat.
+   * @returns {Promise<void>} Resolves when the guest session is created.
+   */
   const handleGuest = async () => {
     setError('');
     setLoading(true);
@@ -123,6 +143,10 @@ const Login = () => {
   );
 };
 
+/**
+ * Root app router and providers.
+ * @returns {JSX.Element} The root application component tree.
+ */
 function App() {
   return (
     <ThemeProvider>

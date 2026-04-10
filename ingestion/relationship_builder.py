@@ -22,6 +22,7 @@ def determine_relationship_type(source_domain: str, target_domain: str) -> Optio
 
 
 def build_relationships_for_document(document_id: str):
+    """Create document relationship rows based on shared equipment."""
 
     with _conn() as conn:
         with conn.cursor() as cur:

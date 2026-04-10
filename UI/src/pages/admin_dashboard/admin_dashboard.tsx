@@ -11,6 +11,11 @@ import { Toast, type ToastType } from '../../components/ui/toast/toast';
 import { NotificationBell } from '../../components/notification_bell/notification_bell';
 import styles from './admin_dashboard.module.css';
 
+/**
+ * *
+ *  * Admin Dashboard functionality.
+ *  * @returns {any} The computed result.
+ */
 export const AdminDashboard = () => {
   const { logout, user } = useAuth();
   const [documents, setDocuments] = useState<Document[]>([]);

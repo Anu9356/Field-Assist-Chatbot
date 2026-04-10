@@ -22,6 +22,7 @@ ALLOWED_TABLES = {
 
 @router.get("/table/{domain}")
 async def get_table_data(domain: str):
+    """Fetch up to 500 rows from an allowed admin data table."""
     if domain not in ALLOWED_TABLES:
         raise HTTPException(status_code=400, detail="Invalid domain")
         
@@ -33,6 +34,7 @@ async def get_table_data(domain: str):
             rows = cur.fetchall()
             
     def _serialize(val):
+        """Serialize datetime values for JSON responses."""
         if isinstance(val, (datetime.date, datetime.datetime)):
             return val.isoformat()
         return val
@@ -42,6 +44,7 @@ async def get_table_data(domain: str):
 
 @router.post("/table/{domain}")
 async def upsert_table_data(domain: str, payload: Dict[str, Any] = Body(...)):
+    """Insert or update a row in an allowed admin data table."""
     if domain not in ALLOWED_TABLES:
         raise HTTPException(status_code=400, detail="Invalid domain")
         
@@ -89,6 +92,7 @@ async def upsert_table_data(domain: str, payload: Dict[str, Any] = Body(...)):
 
 @router.post("/seed-field-assist")
 async def seed_field_assist(file: UploadFile = File(...)):
+    """Seed field-assist data from an uploaded Excel file."""
     # Save uploaded file to temp location
     with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as tmp:
         shutil.copyfileobj(file.file, tmp)

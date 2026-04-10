@@ -5,6 +5,7 @@ from metadata.diagram_store import init_diagram_index
 logger = get_logger("metadata.schema")
 
 def init_metadata_table():
+    """Create or migrate chunk_metadata table and indexes."""
     ddl_create = """
     CREATE TABLE IF NOT EXISTS chunk_metadata (
         content_hash TEXT PRIMARY KEY,
@@ -33,6 +34,7 @@ def init_metadata_table():
 
 
 def init_event_tables():
+    """Create ingestion_events and dead-letter tables."""
     ddl_events = """
     CREATE TABLE IF NOT EXISTS ingestion_events (
         event_id TEXT PRIMARY KEY, bucket TEXT, object_key TEXT, etag TEXT,
@@ -54,6 +56,7 @@ def init_event_tables():
 
 
 def init_extended_schema():
+    """Create extended document/chat schema tables and indexes."""
     ddl_documents = """
     CREATE TABLE IF NOT EXISTS documents (
         document_id TEXT PRIMARY KEY, document_name TEXT, bucket TEXT, object_key TEXT,
@@ -183,6 +186,7 @@ NOTE: named equipment_assets (not equipment) to avoid clashing
 """
 
 def init_field_assist_schema():
+    """Create all Field Assist tables in FK-safe order (idempotent)."""
     ddl_locations = """
     CREATE TABLE IF NOT EXISTS locations (
         location_id  TEXT PRIMARY KEY,
@@ -388,6 +392,7 @@ def init_field_assist_schema():
     logger.info("field_assist tables ensured")
 
 def init_historical_jobs_table():
+    """Create historical_jobs table and supporting indexes."""
     ddl_jobs = """
     CREATE TABLE IF NOT EXISTS historical_jobs (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -431,6 +436,7 @@ def init_historical_jobs_table():
     logger.info("historical_jobs table ensured")
 
 def init_parts_schema():
+    """Add parts-related columns and indexes to inventory."""
     ddl_alter_inventory = """
     ALTER TABLE inventory ADD COLUMN IF NOT EXISTS part_number                TEXT UNIQUE;
     ALTER TABLE inventory ADD COLUMN IF NOT EXISTS description                TEXT;
@@ -454,6 +460,7 @@ def init_parts_schema():
     logger.info("inventory parts columns ensured")
 
 def init_discrepancy_table():
+    """Create field_discrepancies table and indexes."""
     ddl_discrepancy = """
     CREATE TABLE IF NOT EXISTS field_discrepancies (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -484,6 +491,7 @@ def init_discrepancy_table():
     logger.info("field_discrepancies table ensured")
 
 def init_notifications_table():
+    """Create notifications table and indexes."""
     ddl_notifications = """
     CREATE TABLE IF NOT EXISTS notifications (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

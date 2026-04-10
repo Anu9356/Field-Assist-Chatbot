@@ -7,6 +7,7 @@ from .db import _conn
 logger = get_logger("metadata.search")
 
 def _tokenize_for_ilike(q: str) -> List[str]:
+    """Tokenize query for a conservative ILIKE fallback search."""
     q = (q or "").strip().lower()
     if not q: return []
     q = q.replace("l/min", "l min").replace("lpm", "lpm")
@@ -32,6 +33,7 @@ def _tokenize_for_ilike(q: str) -> List[str]:
     return out
 
 def keyword_search_chunks(query: str, limit: int = 40, object_key: Optional[str] = None, document_name: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Search chunk_metadata using FTS with an ILIKE fallback."""
     q = (query or "").strip()
     if not q: return []
 

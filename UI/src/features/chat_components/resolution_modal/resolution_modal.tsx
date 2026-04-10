@@ -8,6 +8,12 @@ interface ResolutionModalProps {
   onClose: () => void;
 }
 
+/**
+ * *
+ *  * Resolution Modal functionality.
+ *  * @param {any} { discrepancyId, onClose } - The { discrepancyId, onClose } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ResolutionModal: React.FC<ResolutionModalProps> = ({ discrepancyId, onClose }) => {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);

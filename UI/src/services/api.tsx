@@ -62,6 +62,12 @@ export interface ApiService {
   markNotificationRead(notificationId: string): Promise<any>;
 }
 
+/**
+ * *
+ *  * Normalize Session functionality.
+ *  * @param {any} session - The session parameter.
+ *  * @returns {ChatSession} The computed result.
+ */
 const normalizeSession = (session: any): ChatSession => {
   return {
     id: session?.id ?? session?.session_id ?? session?.sessionId ?? '',
@@ -72,6 +78,13 @@ const normalizeSession = (session: any): ChatSession => {
   };
 };
 
+/**
+ * *
+ *  * Normalize Message functionality.
+ *  * @param {any} message - The message parameter.
+ *  * @param {number} index - The index parameter.
+ *  * @returns {Message} The computed result.
+ */
 const normalizeMessage = (message: any, index: number): Message => {
   const role = message?.role === 'assistant' ? 'ai' : message?.role;
   const created = message?.timestamp ?? message?.created_at ?? new Date().toISOString();
@@ -96,6 +109,11 @@ const normalizeMessage = (message: any, index: number): Message => {
 // ============================================================================
 // 1. REAL API CLIENT (Chat Integrated)
 // ============================================================================
+/**
+ * *
+ *  * Class RealApiClient.
+ *
+ */
 class RealApiClient implements ApiService {
 
   /**
@@ -132,18 +150,38 @@ class RealApiClient implements ApiService {
   }
   
   // Data Entry APIs
-  async getTableData(domain: string): Promise<{ results: any[] }> {
+  /**
+     * *
+     *  * Get Table Data functionality.
+     *  * @param {string} domain - The domain parameter.
+     *  * @returns {Promise<{ results: any[] }>} The computed result.
+     */
+    async getTableData(domain: string): Promise<{ results: any[] }> {
     return this.request<{ results: any[] }>(`/admin/table/${domain}`);
   }
 
-  async upsertTableData(domain: string, payload: Record<string, any>): Promise<{ status: string }> {
+  /**
+     * *
+     *  * Upsert Table Data functionality.
+     *  * @param {string} domain - The domain parameter.
+     *  * @param {Record<string, any>} payload - The payload parameter.
+     *  * @returns {Promise<{ status: string }>} The computed result.
+     */
+    async upsertTableData(domain: string, payload: Record<string, any>): Promise<{ status: string }> {
     return this.request<{ status: string }>(`/admin/table/${domain}`, {
       method: 'POST',
       body: JSON.stringify(payload)
     });
   }
 
-  async sendMessage(_sessionId: string, text: string): Promise<ChatResponse> {
+  /**
+     * *
+     *  * Send Message functionality.
+     *  * @param {string} _sessionId - The _sessionId parameter.
+     *  * @param {string} text - The text parameter.
+     *  * @returns {Promise<ChatResponse>} The computed result.
+     */
+    async sendMessage(_sessionId: string, text: string): Promise<ChatResponse> {
     if (!_sessionId) {
       throw new Error("Session ID is required");
     }
@@ -212,11 +250,24 @@ class RealApiClient implements ApiService {
     return { message: aiMessage };
   }
 
-  async deleteSession(sessionId: string): Promise<void> {
+  /**
+     * *
+     *  * Delete Session functionality.
+     *  * @param {string} sessionId - The sessionId parameter.
+     *  * @returns {Promise<void>} The computed result.
+     */
+    async deleteSession(sessionId: string): Promise<void> {
     await this.request<void>(`/chat/${sessionId}`, { method: 'DELETE' });
   }
 
-  async updateSessionTitle(sessionId: string, title: string): Promise<ChatSession> {
+  /**
+     * *
+     *  * Update Session Title functionality.
+     *  * @param {string} sessionId - The sessionId parameter.
+     *  * @param {string} title - The title parameter.
+     *  * @returns {Promise<ChatSession>} The computed result.
+     */
+    async updateSessionTitle(sessionId: string, title: string): Promise<ChatSession> {
     const res = await this.request<any>(`/chat/${sessionId}/title`, {
       method: 'PATCH',
       body: JSON.stringify({ title })
@@ -224,7 +275,13 @@ class RealApiClient implements ApiService {
     return normalizeSession(res);
   }
 
-  async searchHistory(params: { query?: string; startDate?: string; endDate?: string; limit?: number; offset?: number }) {
+  /**
+     * *
+     *  * Search History functionality.
+     *  * @param {{ query?: string; startDate?: string; endDate?: string; limit?: number; offset?: number }} params - The params parameter.
+     *  * @returns {any} The computed result.
+     */
+    async searchHistory(params: { query?: string; startDate?: string; endDate?: string; limit?: number; offset?: number }) {
     const qs = new URLSearchParams();
     if (params.query) qs.set('query', params.query);
     if (params.startDate) qs.set('start_date', params.startDate);
@@ -246,7 +303,14 @@ class RealApiClient implements ApiService {
     return { results, count: res?.count ?? results.length };
   }
 
-  async createBookmark(sessionId: string, messageId: string): Promise<Bookmark> {
+  /**
+     * *
+     *  * Create Bookmark functionality.
+     *  * @param {string} sessionId - The sessionId parameter.
+     *  * @param {string} messageId - The messageId parameter.
+     *  * @returns {Promise<Bookmark>} The computed result.
+     */
+    async createBookmark(sessionId: string, messageId: string): Promise<Bookmark> {
     const res = await this.request<any>(`/chat/${sessionId}/bookmark`, {
       method: 'POST',
       body: JSON.stringify({ message_id: messageId }),
@@ -254,23 +318,47 @@ class RealApiClient implements ApiService {
     return res as Bookmark;
   }
 
-  async listBookmarks(limit: number = 50, offset: number = 0): Promise<{ results: Bookmark[]; count: number }> {
+  /**
+     * *
+     *  * List Bookmarks functionality.
+     *  * @param {number} limit - The limit parameter.
+     *  * @param {number} offset - The offset parameter.
+     *  * @returns {Promise<{ results: Bookmark[]; count: number }>} The computed result.
+     */
+    async listBookmarks(limit: number = 50, offset: number = 0): Promise<{ results: Bookmark[]; count: number }> {
     const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     const res = await this.request<any>(`/chat/bookmarks?${qs.toString()}`);
     return { results: res?.results || [], count: res?.count ?? 0 };
   }
 
-  async deleteBookmark(bookmarkId: string): Promise<void> {
+  /**
+     * *
+     *  * Delete Bookmark functionality.
+     *  * @param {string} bookmarkId - The bookmarkId parameter.
+     *  * @returns {Promise<void>} The computed result.
+     */
+    async deleteBookmark(bookmarkId: string): Promise<void> {
     await this.request<void>(`/chat/bookmarks/${bookmarkId}`, { method: 'DELETE' });
   }
 
   // --- DOCUMENTS (INTEGRATED) ---
 
-  async getDocuments(): Promise<Document[]> {
+  /**
+     * *
+     *  * Get Documents functionality.
+     *  * @returns {Promise<Document[]>} The computed result.
+     */
+    async getDocuments(): Promise<Document[]> {
     return this.request<Document[]>('/admin/get_documents');
   }
 
-  async uploadFiles(files: File[]): Promise<Document[]> {
+  /**
+     * *
+     *  * Upload Files functionality.
+     *  * @param {File[]} files - The files parameter.
+     *  * @returns {Promise<Document[]>} The computed result.
+     */
+    async uploadFiles(files: File[]): Promise<Document[]> {
     const formData = new FormData();
     files.forEach(f => formData.append('files', f));
 
@@ -288,19 +376,37 @@ class RealApiClient implements ApiService {
     return res.json();
   }
 
-  async deleteDocument(id: string): Promise<void> {
+  /**
+     * *
+     *  * Delete Document functionality.
+     *  * @param {string} id - The id parameter.
+     *  * @returns {Promise<void>} The computed result.
+     */
+    async deleteDocument(id: string): Promise<void> {
     const params = new URLSearchParams({ document_name: id });
     await this.request<void>(`/admin/document?${params.toString()}`, {
       method: 'DELETE'
     });
   }
 
-  async getDocumentViewUrl(id: string): Promise<string> {
+  /**
+     * *
+     *  * Get Document View Url functionality.
+     *  * @param {string} id - The id parameter.
+     *  * @returns {Promise<string>} The computed result.
+     */
+    async getDocumentViewUrl(id: string): Promise<string> {
     return `${API_BASE_URL}/documents/${id}/view`;
   }
 
   // --- WORK ORDERS ---
-  async listWorkOrders(params: { location?: string; status?: string; limit?: number; offset?: number } = {}) {
+  /**
+     * *
+     *  * List Work Orders functionality.
+     *  * @param {{ location?: string; status?: string; limit?: number; offset?: number }} params - The params parameter.
+     *  * @returns {any} The computed result.
+     */
+    async listWorkOrders(params: { location?: string; status?: string; limit?: number; offset?: number } = {}) {
     const qs = new URLSearchParams();
     if (params.location) qs.set('location', params.location);
     if (params.status) qs.set('status', params.status);
@@ -310,7 +416,14 @@ class RealApiClient implements ApiService {
     return { results: res?.results || [], count: res?.count ?? 0 };
   }
 
-  async updateWorkOrderStatus(workOrderId: string, status: string): Promise<WorkOrder> {
+  /**
+     * *
+     *  * Update Work Order Status functionality.
+     *  * @param {string} workOrderId - The workOrderId parameter.
+     *  * @param {string} status - The status parameter.
+     *  * @returns {Promise<WorkOrder>} The computed result.
+     */
+    async updateWorkOrderStatus(workOrderId: string, status: string): Promise<WorkOrder> {
     const res = await this.request<any>(`/work-orders/${encodeURIComponent(workOrderId)}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
@@ -319,22 +432,47 @@ class RealApiClient implements ApiService {
   }
 
   // --- FIELD ASSIST ---
-  async getFieldAssistWorkOrders(userId: number) {
+  /**
+     * *
+     *  * Get Field Assist Work Orders functionality.
+     *  * @param {number} userId - The userId parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getFieldAssistWorkOrders(userId: number) {
     const res = await this.request<any>(`/field-assist/work-orders?user_id=${encodeURIComponent(String(userId))}`);
     return res as { count: number; work_orders: Array<{ work_order_id: string; title: string; work_type: string }> };
   }
 
-  async getFieldAssistEquipment(workOrderId: string) {
+  /**
+     * *
+     *  * Get Field Assist Equipment functionality.
+     *  * @param {string} workOrderId - The workOrderId parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getFieldAssistEquipment(workOrderId: string) {
     const res = await this.request<any>(`/field-assist/equipment?work_order_id=${encodeURIComponent(workOrderId)}`);
     return res as { equipment_id: string; equipment_name: string; model: string };
   }
 
-  async getWorkOrderHistory(workOrderId: string) {
+  /**
+     * *
+     *  * Get Work Order History functionality.
+     *  * @param {string} workOrderId - The workOrderId parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getWorkOrderHistory(workOrderId: string) {
     const res = await this.request<any>(`/field-assist/work-order-history?work_order_id=${encodeURIComponent(workOrderId)}`);
     return res;
   }
 
-  async ingestHistoricalJob(sessionId: string, payload: Record<string, any>) {
+  /**
+     * *
+     *  * Ingest Historical Job functionality.
+     *  * @param {string} sessionId - The sessionId parameter.
+     *  * @param {Record<string, any>} payload - The payload parameter.
+     *  * @returns {any} The computed result.
+     */
+    async ingestHistoricalJob(sessionId: string, payload: Record<string, any>) {
     const res = await this.request<any>(`/historical-jobs/ingest/${encodeURIComponent(sessionId)}`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -343,14 +481,26 @@ class RealApiClient implements ApiService {
   }
 
   // --- DISCREPANCIES ---
-  async reportDiscrepancy(data: any) {
+  /**
+     * *
+     *  * Report Discrepancy functionality.
+     *  * @param {any} data - The data parameter.
+     *  * @returns {any} The computed result.
+     */
+    async reportDiscrepancy(data: any) {
     return this.request<any>('/discrepancy', {
       method: 'POST',
       body: JSON.stringify(data),
     });
   }
 
-  async getDiscrepancies(params: any = {}) {
+  /**
+     * *
+     *  * Get Discrepancies functionality.
+     *  * @param {any} params - The params parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getDiscrepancies(params: any = {}) {
     const qs = new URLSearchParams();
     if (params.status) qs.set('status', params.status);
     if (params.work_order_id) qs.set('work_order_id', params.work_order_id);
@@ -360,11 +510,24 @@ class RealApiClient implements ApiService {
     return { results: res?.results || [], count: res?.count ?? 0 };
   }
 
-  async getDiscrepancyById(id: string) {
+  /**
+     * *
+     *  * Get Discrepancy By Id functionality.
+     *  * @param {string} id - The id parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getDiscrepancyById(id: string) {
     return this.request<any>(`/discrepancy/${id}`);
   }
 
-  async updateDiscrepancy(id: string, data: any) {
+  /**
+     * *
+     *  * Update Discrepancy functionality.
+     *  * @param {string} id - The id parameter.
+     *  * @param {any} data - The data parameter.
+     *  * @returns {any} The computed result.
+     */
+    async updateDiscrepancy(id: string, data: any) {
     return this.request<any>(`/discrepancy/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -372,52 +535,154 @@ class RealApiClient implements ApiService {
   }
 
   // --- NOTIFICATIONS ---
-  async getNotifications(limit: number = 50, offset: number = 0) {
+  /**
+     * *
+     *  * Get Notifications functionality.
+     *  * @param {number} limit - The limit parameter.
+     *  * @param {number} offset - The offset parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getNotifications(limit: number = 50, offset: number = 0) {
     const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     return this.request<{ results: AppNotification[]; count: number }>(`/notifications?${qs.toString()}`);
   }
 
-  async markNotificationRead(notificationId: string) {
+  /**
+     * *
+     *  * Mark Notification Read functionality.
+     *  * @param {string} notificationId - The notificationId parameter.
+     *  * @returns {any} The computed result.
+     */
+    async markNotificationRead(notificationId: string) {
     return this.request<any>(`/notifications/${notificationId}/read`, {
       method: 'PATCH'
     });
   }
 
   // --- PLACEHOLDERS (Session mgmt if not ready on backend) ---
-  async getSessions() { 
+  /**
+     * *
+     *  * Get Sessions functionality.
+     *  * @returns {any} The computed result.
+     */
+    async getSessions() { 
     const sessions = await this.request<any[]>('/chat/list');
     return (sessions || []).map(normalizeSession);
   } 
-  async getSessionMessages(id: string) { 
+  /**
+     * *
+     *  * Get Session Messages functionality.
+     *  * @param {string} id - The id parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getSessionMessages(id: string) { 
     const res = await this.request<any>(`/chat/${id}/history`);
     const messages = res?.messages || [];
     return messages.map((m: any, i: number) => normalizeMessage(m, i));
   }
   
-  async createSession(title: string = "New Chat") { 
+  /**
+     * *
+     *  * Create Session functionality.
+     *  * @param {string} title - The title parameter.
+     *  * @returns {any} The computed result.
+     */
+    async createSession(title: string = "New Chat") { 
     const session = await this.request<any>(`/chat/new?title=${encodeURIComponent(title)}`, { method: 'POST' });
     return normalizeSession(session);
   }
-  async submitFeedback(_msgId: string, _rating: 'positive' | 'negative', _reason?: string) { return; }
-  async updateDocument(_id: string, _updates: Partial<Document>) { return {} as Document; }
+  /**
+     * *
+     *  * Submit Feedback functionality.
+     *  * @param {string} _msgId - The _msgId parameter.
+     *  * @param {'positive' | 'negative'} _rating - The _rating parameter.
+     *  * @param {string} _reason - The _reason parameter.
+     *  * @returns {any} The computed result.
+     */
+    async submitFeedback(_msgId: string, _rating: 'positive' | 'negative', _reason?: string) { return; }
+  /**
+     * *
+     *  * Update Document functionality.
+     *  * @param {string} _id - The _id parameter.
+     *  * @param {Partial<Document>} _updates - The _updates parameter.
+     *  * @returns {any} The computed result.
+     */
+    async updateDocument(_id: string, _updates: Partial<Document>) { return {} as Document; }
 }
 
 // ============================================================================
 // 2. MOCK API CLIENT (Legacy)
 // ============================================================================
+/**
+ * *
+ *  * Class MockApiClient.
+ *
+ */
 class MockApiClient implements ApiService {
   messages: any;
-  async getSessions() { return []; }
-  async getSessionMessages() { return []; }
-  async createSession() { return { id: '1', title: 'Mock', created_at: '' }; }
-  async deleteSession() { }
-  async updateSessionTitle() { return { id: '1', title: 'Mock', created_at: '' } as ChatSession; }
-  async searchHistory() { return { results: [], count: 0 }; }
-  async createBookmark() { return {} as Bookmark; }
-  async listBookmarks() { return { results: [], count: 0 }; }
-  async deleteBookmark() { }
+  /**
+     * *
+     *  * Get Sessions functionality.
+     *  * @returns {any} The computed result.
+     */
+    async getSessions() { return []; }
+  /**
+     * *
+     *  * Get Session Messages functionality.
+     *  * @returns {any} The computed result.
+     */
+    async getSessionMessages() { return []; }
+  /**
+     * *
+     *  * Create Session functionality.
+     *  * @returns {any} The computed result.
+     */
+    async createSession() { return { id: '1', title: 'Mock', created_at: '' }; }
+  /**
+     * *
+     *  * Delete Session functionality.
+     *  * @returns {any} The computed result.
+     */
+    async deleteSession() { }
+  /**
+     * *
+     *  * Update Session Title functionality.
+     *  * @returns {any} The computed result.
+     */
+    async updateSessionTitle() { return { id: '1', title: 'Mock', created_at: '' } as ChatSession; }
+  /**
+     * *
+     *  * Search History functionality.
+     *  * @returns {any} The computed result.
+     */
+    async searchHistory() { return { results: [], count: 0 }; }
+  /**
+     * *
+     *  * Create Bookmark functionality.
+     *  * @returns {any} The computed result.
+     */
+    async createBookmark() { return {} as Bookmark; }
+  /**
+     * *
+     *  * List Bookmarks functionality.
+     *  * @returns {any} The computed result.
+     */
+    async listBookmarks() { return { results: [], count: 0 }; }
+  /**
+     * *
+     *  * Delete Bookmark functionality.
+     *  * @returns {any} The computed result.
+     */
+    async deleteBookmark() { }
 
-  async sendMessage(id: string, text: string) {
+  /**
+     * *
+     *  * Send Message functionality.
+     *  * @param {string} id - The id parameter.
+     *  * @param {string} text - The text parameter.
+     *  * @returns {any} The computed result.
+     */
+    async sendMessage(id: string, text: string) {
     await this.wait(2000); // Simulate AI Thinking
 
     // Add User Message
@@ -439,30 +704,150 @@ class MockApiClient implements ApiService {
     return { message: aiMsg };
   }
 
-  async reportDiscrepancy(_data: any) { return { status: 'mock' }; }
-  async getDiscrepancyById(_id: string) { return null; }
-  async getDiscrepancies(_params: any = {}) { return { results: [], count: 0 }; }
-  async updateDiscrepancy(_id: string, _data: any) { return { status: 'mock' }; }
+  /**
+     * *
+     *  * Report Discrepancy functionality.
+     *  * @param {any} _data - The _data parameter.
+     *  * @returns {any} The computed result.
+     */
+    async reportDiscrepancy(_data: any) { return { status: 'mock' }; }
+  /**
+     * *
+     *  * Get Discrepancy By Id functionality.
+     *  * @param {string} _id - The _id parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getDiscrepancyById(_id: string) { return null; }
+  /**
+     * *
+     *  * Get Discrepancies functionality.
+     *  * @param {any} _params - The _params parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getDiscrepancies(_params: any = {}) { return { results: [], count: 0 }; }
+  /**
+     * *
+     *  * Update Discrepancy functionality.
+     *  * @param {string} _id - The _id parameter.
+     *  * @param {any} _data - The _data parameter.
+     *  * @returns {any} The computed result.
+     */
+    async updateDiscrepancy(_id: string, _data: any) { return { status: 'mock' }; }
 
   // Notifications
-  async getNotifications(_limit: number = 50, _offset: number = 0) { return { results: [], count: 0 }; }
-  async markNotificationRead(_id: string) { return { status: 'mock' }; }
+  /**
+     * *
+     *  * Get Notifications functionality.
+     *  * @param {number} _limit - The _limit parameter.
+     *  * @param {number} _offset - The _offset parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getNotifications(_limit: number = 50, _offset: number = 0) { return { results: [], count: 0 }; }
+  /**
+     * *
+     *  * Mark Notification Read functionality.
+     *  * @param {string} _id - The _id parameter.
+     *  * @returns {any} The computed result.
+     */
+    async markNotificationRead(_id: string) { return { status: 'mock' }; }
 
   // Other missing methods
-  async getFieldAssistWorkOrders(_userId: number) { return { count: 0, work_orders: [] }; }
-  async getFieldAssistEquipment(_workOrderId: string) { return {} as any; }
-  async getWorkOrderHistory(_workOrderId: string) { return {}; }
-  async ingestHistoricalJob(_sessionId: string, _payload: Record<string, any>) { return {}; }
-  async listWorkOrders(_params: any = {}) { return { results: [], count: 0 }; }
-  async updateWorkOrderStatus(_workOrderId: string, _status: string) { return {} as any; }
-  async getDocumentViewUrl(_id: string) { return '#'; }
-  async uploadFiles(_files: File[]) { return []; }
-  async getDocuments() { return []; }
-  async deleteDocument(_id: string) { }
-  async updateDocument(_id: string, _updates: Partial<Document>) { return {} as any; }
-  async submitFeedback(_msgId: string, _rating: 'positive' | 'negative', _reason?: string) { return; }
+  /**
+     * *
+     *  * Get Field Assist Work Orders functionality.
+     *  * @param {number} _userId - The _userId parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getFieldAssistWorkOrders(_userId: number) { return { count: 0, work_orders: [] }; }
+  /**
+     * *
+     *  * Get Field Assist Equipment functionality.
+     *  * @param {string} _workOrderId - The _workOrderId parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getFieldAssistEquipment(_workOrderId: string) { return {} as any; }
+  /**
+     * *
+     *  * Get Work Order History functionality.
+     *  * @param {string} _workOrderId - The _workOrderId parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getWorkOrderHistory(_workOrderId: string) { return {}; }
+  /**
+     * *
+     *  * Ingest Historical Job functionality.
+     *  * @param {string} _sessionId - The _sessionId parameter.
+     *  * @param {Record<string, any>} _payload - The _payload parameter.
+     *  * @returns {any} The computed result.
+     */
+    async ingestHistoricalJob(_sessionId: string, _payload: Record<string, any>) { return {}; }
+  /**
+     * *
+     *  * List Work Orders functionality.
+     *  * @param {any} _params - The _params parameter.
+     *  * @returns {any} The computed result.
+     */
+    async listWorkOrders(_params: any = {}) { return { results: [], count: 0 }; }
+  /**
+     * *
+     *  * Update Work Order Status functionality.
+     *  * @param {string} _workOrderId - The _workOrderId parameter.
+     *  * @param {string} _status - The _status parameter.
+     *  * @returns {any} The computed result.
+     */
+    async updateWorkOrderStatus(_workOrderId: string, _status: string) { return {} as any; }
+  /**
+     * *
+     *  * Get Document View Url functionality.
+     *  * @param {string} _id - The _id parameter.
+     *  * @returns {any} The computed result.
+     */
+    async getDocumentViewUrl(_id: string) { return '#'; }
+  /**
+     * *
+     *  * Upload Files functionality.
+     *  * @param {File[]} _files - The _files parameter.
+     *  * @returns {any} The computed result.
+     */
+    async uploadFiles(_files: File[]) { return []; }
+  /**
+     * *
+     *  * Get Documents functionality.
+     *  * @returns {any} The computed result.
+     */
+    async getDocuments() { return []; }
+  /**
+     * *
+     *  * Delete Document functionality.
+     *  * @param {string} _id - The _id parameter.
+     *  * @returns {any} The computed result.
+     */
+    async deleteDocument(_id: string) { }
+  /**
+     * *
+     *  * Update Document functionality.
+     *  * @param {string} _id - The _id parameter.
+     *  * @param {Partial<Document>} _updates - The _updates parameter.
+     *  * @returns {any} The computed result.
+     */
+    async updateDocument(_id: string, _updates: Partial<Document>) { return {} as any; }
+  /**
+     * *
+     *  * Submit Feedback functionality.
+     *  * @param {string} _msgId - The _msgId parameter.
+     *  * @param {'positive' | 'negative'} _rating - The _rating parameter.
+     *  * @param {string} _reason - The _reason parameter.
+     *  * @returns {any} The computed result.
+     */
+    async submitFeedback(_msgId: string, _rating: 'positive' | 'negative', _reason?: string) { return; }
 
-  wait(ms: number) {
+  /**
+     * *
+     *  * Wait functionality.
+     *  * @param {number} ms - The ms parameter.
+     *  * @returns {any} The computed result.
+     */
+    wait(ms: number) {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
 }

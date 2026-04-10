@@ -16,6 +16,12 @@ interface FileStatus {
   errorMessage?: string;
 }
 
+/**
+ * *
+ *  * File Upload Zone functionality.
+ *  * @param {any} { on_files_accepted } - The { on_files_accepted } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const FileUploadZone: React.FC<FileUploadZoneProps> = ({ on_files_accepted }) => {
   const [uploads, setUploads] = useState<FileStatus[]>([]);
   const [globalError, setGlobalError] = useState<string | null>(null);

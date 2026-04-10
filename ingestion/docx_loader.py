@@ -32,6 +32,7 @@ _HEADING_PREFIXES: Dict[str, str] = {
 
 
 def _is_heading(para) -> bool:
+    """Return True if a paragraph uses a heading style."""
     if para.style is None:
         return False
     style = (para.style.name or "").lower()
@@ -39,6 +40,7 @@ def _is_heading(para) -> bool:
 
 
 def _heading_level(para) -> int:
+    """Extract numeric heading level from paragraph style, defaulting high."""
     if para.style is None:
         return 99
     style = (para.style.name or "").lower()
@@ -51,6 +53,7 @@ def _heading_level(para) -> int:
 
 
 def _table_to_text(table) -> str:
+    """Convert a docx table to pipe-delimited text rows."""
     rows_text: List[str] = []
     for row in table.rows:
         cells = [cell.text.strip().replace("\n", " ") for cell in row.cells]

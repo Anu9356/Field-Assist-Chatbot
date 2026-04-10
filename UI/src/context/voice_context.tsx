@@ -46,6 +46,12 @@ interface VoiceContextType {
 
 const VoiceContext = createContext<VoiceContextType | undefined>(undefined);
 
+/**
+ * *
+ *  * Voice Provider functionality.
+ *  * @param {{ children: ReactNode }} { children } - The { children } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const VoiceProvider = ({ children }: { children: ReactNode }) => {
   const {
     transcript,
@@ -253,6 +259,11 @@ export const VoiceProvider = ({ children }: { children: ReactNode }) => {
   );
 };
 
+/**
+ * *
+ *  * Use_voice functionality.
+ *  * @returns {any} The computed result.
+ */
 export const use_voice = () => {
   const context = useContext(VoiceContext);
   if (!context) throw new Error('use_voice must be used within a VoiceProvider');

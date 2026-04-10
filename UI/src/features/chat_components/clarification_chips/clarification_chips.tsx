@@ -7,6 +7,12 @@ interface Props {
   suggestions: string[];
 }
 
+/**
+ * *
+ *  * Clarification Chips functionality.
+ *  * @param {any} { suggestions } - The { suggestions } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ClarificationChips: React.FC<Props> = ({ suggestions }) => {
   const { send_message } = use_chat();
 

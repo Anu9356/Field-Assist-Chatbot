@@ -7,6 +7,7 @@ class GroqLangChainAdapter(LLM):
 
     @property
     def _llm_type(self) -> str:
+        """Return adapter type identifier for LangChain."""
         return "groq"
 
     def _call(
@@ -14,6 +15,7 @@ class GroqLangChainAdapter(LLM):
         prompt: str,
         stop: Optional[List[str]] = None,
     ) -> str:
+        """Execute a prompt against Groq via ask_grok."""
 
         response = ask_grok(
             prompt=prompt,

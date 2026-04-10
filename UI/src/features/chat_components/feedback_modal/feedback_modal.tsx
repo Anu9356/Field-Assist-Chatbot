@@ -14,6 +14,12 @@ const REASONS = [
   "Not what I asked for"
 ];
 
+/**
+ * *
+ *  * Feedback Modal functionality.
+ *  * @param {any} { isOpen, onClose, onSubmit } - The { isOpen, onClose, onSubmit } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const FeedbackModal: React.FC<FeedbackModalProps> = ({ isOpen, onClose, onSubmit }) => {
   const [selectedReason, setSelectedReason] = useState<string>('');
   const [details, setDetails] = useState('');

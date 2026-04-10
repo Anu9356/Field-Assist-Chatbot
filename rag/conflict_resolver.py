@@ -123,6 +123,7 @@ class ConflictResolver:
         score_a: int,
         score_b: int,
     ) -> list[str]:
+        """Explain why one document is preferred over the other."""
         preferred  = a if score_a > score_b else b
         other      = b if score_a > score_b else a
         parts = [
@@ -138,6 +139,7 @@ class ConflictResolver:
         a: DocumentChunk,
         b: DocumentChunk,
     ) -> tuple[DocumentChunk, list[str]]:
+        """Break ties using document dates when available."""
         date_a = self._parse_date(a.date)
         date_b = self._parse_date(b.date)
 
@@ -159,6 +161,7 @@ class ConflictResolver:
 
     @staticmethod
     def _parse_date(date_str: Optional[str]) -> Optional[datetime]:
+        """Parse a date string in common formats."""
         if not date_str:
             return None
         for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%Y"):
@@ -179,6 +182,7 @@ class ConflictResolver:
         a: DocumentChunk,
         b: DocumentChunk,
     ) -> list[str]:
+        """Generate caveats to accompany a resolution recommendation."""
         caveats = []
         other = b if preferred.doc_id == a.doc_id else a
 
@@ -212,6 +216,7 @@ class ConflictResolver:
         a: DocumentChunk,
         b: DocumentChunk,
     ) -> str:
+        """Return recommended action text based on severity and preferred source."""
         other = (b if preferred.doc_id == a.doc_id else a)
         if severity == ConflictSeverity.CRITICAL:
             return (

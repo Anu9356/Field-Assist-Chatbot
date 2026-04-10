@@ -22,6 +22,12 @@ const statusOptions = [
   { value: 'escalated', label: 'Escalated' },
 ];
 
+/**
+ * *
+ *  * End Chat Modal functionality.
+ *  * @param {EndChatModalProps} { isOpen, onClose, userId, sessionId, onSaved } - The { isOpen, onClose, userId, sessionId, onSaved } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const EndChatModal = ({ isOpen, onClose, userId, sessionId, onSaved }: EndChatModalProps) => {
   const [status, setStatus] = useState('open');
   const [workOrders, setWorkOrders] = useState<WorkOrderOption[]>([]);

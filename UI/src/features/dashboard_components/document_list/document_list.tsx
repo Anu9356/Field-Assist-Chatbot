@@ -16,6 +16,12 @@ const FILE_TYPE_CONFIG: Record<string, { label: string; color: string; icon: Rea
   jpeg: { label: 'JPEG', color: '#f59e0b', icon: <FileImage size={12} /> },
 };
 
+/**
+ * *
+ *  * File Type Badge functionality.
+ *  * @param {any} { filename } - The { filename } parameter.
+ *  * @returns {any} The computed result.
+ */
 const FileTypeBadge: React.FC<{ filename: string }> = ({ filename }) => {
   const ext = filename.split('.').pop()?.toLowerCase() ?? '';
   const cfg = FILE_TYPE_CONFIG[ext];
@@ -42,6 +48,12 @@ interface Props {
 
 type SortField = 'name' | 'size' | 'uploaded_at' | 'status';
 
+/**
+ * *
+ *  * Document List functionality.
+ *  * @param {any} { documents, onRefresh, onUpdate } - The { documents, onRefresh, onUpdate } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const DocumentList: React.FC<Props> = ({ documents, onRefresh, onUpdate }) => {
   const [filter, setFilter] = useState('');
   const [sortField, setSortField] = useState<SortField>('uploaded_at');

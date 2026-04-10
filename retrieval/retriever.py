@@ -15,6 +15,7 @@ DEFAULT_SCORE_THRESHOLD = 0.05
 DEFAULT_RETRIEVAL_LIMIT = 40
 
 def _looks_like_spec_query(q: str) -> bool:
+    """Heuristic check for specification or tabular queries."""
     q = (q or "").lower()
     spec_keywords = [
         "free air delivery", "fad", "discharge pressure", "torque", "vibration",
@@ -42,6 +43,7 @@ def _looks_like_spec_query(q: str) -> bool:
     )
 
 def _diversify_by_document(candidates: List[Dict[str, Any]], max_per_document: int) -> List[Dict[str, Any]]:
+    """Limit candidates per document to improve diversity."""
     if max_per_document <= 0:
         return candidates
     counts: Dict[str, int] = {}
@@ -152,6 +154,7 @@ def hybrid_retrieve(
     diversify_by_document: bool = True,
     max_per_document: int = 2,
 ) -> List[Dict[str, Any]]:
+    """Run dense retrieval with optional keyword fallback."""
 
     if not query or not query.strip():
         logger.warning("Empty query passed to hybrid_retrieve, returning []")
