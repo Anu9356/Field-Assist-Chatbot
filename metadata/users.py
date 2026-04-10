@@ -32,6 +32,7 @@ def init_user_table():
 
 
 def create_user(name: str, email: str, password_hash: str, role: str = "technician"):
+    """Insert a user and return its id."""
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -48,6 +49,7 @@ def create_user(name: str, email: str, password_hash: str, role: str = "technici
 
 
 def get_user_by_email(email: str):
+    """Fetch a user row by email."""
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -62,6 +64,7 @@ def get_user_by_email(email: str):
 
 
 def get_user_by_id(user_id: int):
+    """Fetch a user row by id."""
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(

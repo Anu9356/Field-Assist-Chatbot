@@ -4,6 +4,7 @@ from metadata.db import _conn
 
 
 def insert_jobs_bulk(job: dict, session_id: str, user):
+    """Insert a historical job and update related chat/work-order records."""
     user_id = user.get("user_id")
 
     insert_query = """

@@ -21,6 +21,11 @@ import { useNavigate } from 'react-router-dom';
 
 import styles from './technician_chat.module.css';
 
+/**
+ * *
+ *  * Technician Chat functionality.
+ *  * @returns {any} The computed result.
+ */
 export const TechnicianChat = () => {
   const { 
     sessions,

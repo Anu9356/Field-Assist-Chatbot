@@ -5,6 +5,7 @@ from .db import _conn
 
 
 def _owner_clause(user_id: Optional[int], guest_id: Optional[str], table_alias: str) -> (str, List[Any]):
+    """Return SQL ownership clause and parameters for user/guest scoping."""
     if user_id is not None:
         return f"{table_alias}.user_id = %s", [user_id]
     return f"{table_alias}.guest_id = %s", [guest_id]
@@ -16,6 +17,7 @@ def create_bookmark(
     user_id: Optional[int] = None,
     guest_id: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """Create a bookmark for a specific assistant message."""
     owner_clause, owner_params = _owner_clause(user_id, guest_id, "s")
 
     with _conn() as conn:
@@ -77,6 +79,7 @@ def list_bookmarks(
     limit: int = 50,
     offset: int = 0,
 ) -> List[Dict[str, Any]]:
+    """List bookmarks for a user/guest with pagination."""
     owner_clause, owner_params = _owner_clause(user_id, guest_id, "b")
     sql = f"""
     SELECT
@@ -105,6 +108,7 @@ def delete_bookmark(
     user_id: Optional[int] = None,
     guest_id: Optional[str] = None,
 ) -> int:
+    """Delete a bookmark by id for a user/guest."""
     owner_clause, owner_params = _owner_clause(user_id, guest_id, "b")
     with _conn() as conn:
         with conn.cursor() as cur:

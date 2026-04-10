@@ -90,6 +90,7 @@ _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 # ==================================================
 
 def _is_conversational_query(query: str) -> bool:
+    """Heuristic check for small-talk queries that skip RAG."""
     q = (query or "").lower().strip()
     if len(q) < 3:
         return True
@@ -131,6 +132,7 @@ def _is_conversational_query(query: str) -> bool:
 
 
 def _conversational_response(query: str) -> str:
+    """Generate a short friendly response for conversational inputs."""
     prompt = f"""
 You are a helpful technical documentation assistant for equipment maintenance and safety.
 
@@ -151,30 +153,36 @@ Reply in 1–2 sentences, friendly and professional, and invite a technical ques
 # ==================================================
 
 def _strip_urls(text: str) -> str:
+    """Remove URLs from text."""
     return _URL_RE.sub("", text or "").strip()
 
 
 def _bucket_matches(bucket: Optional[str]) -> bool:
+    """Return True if bucket matches the configured MINIO_BUCKET."""
     return (bucket or "").strip() == (MINIO_BUCKET or "").strip()
 
 
 def _has_any_citations(answer: str) -> bool:
+    """Return True if the answer contains citation markers like [1]."""
     return bool(re.search(r"\[\d+\]", answer or ""))
 
 
 def _strip_citation_markers(text: str) -> str:
+    """Remove citation markers from text for comparison."""
     t = re.sub(r"\s*\[\d+\]", "", text or "")
     t = re.sub(r"\s*\[N\]", "", t)
     return t.strip()
 
 
 def _is_no_results_answer(answer: str) -> bool:
+    """Check if the answer is the standard no-results message."""
     clean = _strip_citation_markers(answer or "").strip().rstrip(".")
     target = DEFAULT_NO_RESULTS_MESSAGE.rstrip(".")
     return clean.startswith(target[:30])
 
 
 def _remove_contradictory_insufficiency(answer: str) -> str:
+    """Remove conflicting 'insufficient info' sentences when citations exist."""
     if not answer:
         return answer
 
@@ -193,6 +201,7 @@ def _remove_contradictory_insufficiency(answer: str) -> str:
 
 
 def _remove_non_cited_sentences(answer: str) -> str:
+    """Prefer cited sentences, repairing missing citations when needed."""
     if not answer:
         return ""
     if _is_no_results_answer(answer.strip()):
@@ -237,6 +246,7 @@ def _remove_non_cited_sentences(answer: str) -> str:
     return cited_result
 
 def _build_context_with_refs(chunks: List[dict], max_chars: int):
+    """Build numbered context string and contribution map for chunks."""
     parts: List[str] = []
     total_chars = 0
     idx = 1
@@ -290,6 +300,7 @@ _FAD_PATTERNS = [
 ]
 
 def _extract_supported_fact_answer(query: str, top_chunks: List[Dict[str, Any]]) -> Optional[Tuple[str, List[str]]]:
+    """Attempt deterministic extraction for known fact patterns."""
     q = (query or "").lower()
 
     if "free air delivery" in q or re.search(r"\bfad\b", q):
@@ -315,6 +326,7 @@ def _extract_supported_fact_answer(query: str, top_chunks: List[Dict[str, Any]])
 # ==================================================
 
 def _chunks_to_domain(chunks: List[dict]) -> List[DocumentChunk]:
+    """Convert raw chunks into DocumentChunk objects for conflict detection."""
     domain_chunks = []
     seen_hashes = set()
 
@@ -359,6 +371,7 @@ def _chunks_to_domain(chunks: List[dict]) -> List[DocumentChunk]:
 
 
 def _build_conflicts(top_chunks: List[dict], primary_doc_ids: set) -> Dict[str, Any]:
+    """Run conflict detection on top chunks and return summary payload."""
     primary_chunks = [
         ch for ch in top_chunks
         if (ch.get("payload", {}).get("document_id") or ch.get("document_id")) in primary_doc_ids
@@ -389,6 +402,7 @@ def _build_conflicts(top_chunks: List[dict], primary_doc_ids: set) -> Dict[str, 
 # ==================================================
 
 def _label_from_score(score: float) -> str:
+    """Map a confidence score to a label."""
     try:
         s = float(score)
     except Exception:
@@ -401,6 +415,7 @@ def _label_from_score(score: float) -> str:
 
 
 def _calculate_confidence(answer: str, sources: List[Dict[str, Any]]) -> float:
+    """Compute a heuristic confidence score using citations and sources."""
     if not answer or _is_no_results_answer(answer):
         return 0.10
     if not sources:
@@ -421,10 +436,12 @@ def _calculate_confidence(answer: str, sources: List[Dict[str, Any]]) -> float:
 # ==================================================
 
 def _llm(prompt: str, temperature: float = 0.2, max_tokens: int = 450) -> str:
+    """Light wrapper around ask_grok for text responses."""
     return ask_grok(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
 
 
 def _strict_answer(query: str, context: str) -> Dict[str, Any]:
+    """Call LLM with a strict citation-only answer format."""
     prompt = f"""
 You are a precise technical assistant. Answer using ONLY the numbered context passages below.
 
@@ -459,6 +476,7 @@ Question:
 
 
 def _count_total_answer(query: str, context: str) -> str:
+    """Generate a single-sentence count/total answer."""
     prompt = f"""
 Answer a count/total question using ONLY the context.
 Return ONE sentence with a citation like [1] or [2].
@@ -486,6 +504,7 @@ _PROCEDURE_KEYWORDS = re.compile(
 
 
 def _is_procedure_query(query: str) -> bool:
+    """Return True if query requests procedural steps."""
     """
     Returns True if the query is asking for procedural / step-by-step content.
     Uses both intent label and keyword heuristic for safety.
@@ -497,6 +516,7 @@ def _is_procedure_query(query: str) -> bool:
 
 
 def _procedure_answer(query: str, context: str) -> Dict[str, Any]:
+    """Call LLM to extract a numbered procedure from context."""
     """
     Calls the LLM with a prompt specifically designed to extract
     and return a numbered step-by-step procedure from the context.
@@ -539,6 +559,7 @@ Question:
 
 
 def _format_as_steps(raw_input: Any) -> Dict[str, Any]:
+    """Normalize LLM output into clean numbered steps."""
     """
     Post-processes the LLM answer to guarantee clean numbered-step output.
     Handles both raw string and JSON-dict inputs.
@@ -620,6 +641,7 @@ def _format_as_steps(raw_input: Any) -> Dict[str, Any]:
 # ==================================================
 
 def _empty_response(message: str) -> Dict[str, Any]:
+    """Return a standard empty/no-results response payload."""
     return {
         "answer": message,
         "confidence_score": 0.10,
@@ -647,6 +669,7 @@ def _empty_response(message: str) -> Dict[str, Any]:
 # ==================================================
 
 def _build_memory_prefix(session_id: str, current_query: str) -> str:
+    """Build a short conversation prefix for memory-aware retrieval."""
     history = get_last_messages(session_id, limit=6)
     if not history:
         return current_query
@@ -1115,6 +1138,7 @@ Answer ONLY "YES" or "NO".
         return False
 
 def _comparison_rag_response(query: str, start_time: float) -> Dict[str, Any]:
+    """Generate a comparison response using retrieved context."""
     entities = extract_comparison_entities(query)
     if entities.needs_clarification:
         return {
@@ -1225,6 +1249,7 @@ Question:
     }
 
 def rag_answer_with_memory(query: str, session_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:
+    """Answer a query using conversational memory and route selection."""
     route = classify_query(query)
 
     # 1. Build/restore memory from DB

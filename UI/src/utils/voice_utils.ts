@@ -5,6 +5,10 @@ export interface BrowserInfo {
   recommendation?: string;
 }
 
+/**
+ * Detects the user's browser type and checks if it supports the Web Speech API.
+ * @returns {BrowserInfo} Configuration object detailing the browser name, version, and its native voice support capabilities.
+ */
 export const detect_browser = (): BrowserInfo => {
   const ua = navigator.userAgent;
   let name = "Unknown";
@@ -37,6 +41,14 @@ export const detect_browser = (): BrowserInfo => {
   return { name, version, supportsVoice, recommendation };
 };
 
+/**
+ * Optimizes raw markdown text for natural-sounding text-to-speech playback.
+ * It removes markdown characters, expands technical abbreviations (e.g. RPM, PSI),
+ * and standardizes unit measurements to spoken words.
+ *
+ * @param {string} rawText - The original text containing markdown or technical terms.
+ * @returns {string} Clean, speech-optimized text.
+ */
 export const optimize_text_for_speech = (rawText: string): string => {
   let text = rawText;
 

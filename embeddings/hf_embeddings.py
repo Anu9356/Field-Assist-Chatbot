@@ -12,6 +12,7 @@ _model: SentenceTransformer | None = None
 
 
 def get_model() -> SentenceTransformer:
+    """Lazy-load and cache the sentence-transformer model."""
     global _model
     if _model is not None:
         return _model
@@ -26,6 +27,7 @@ def get_model() -> SentenceTransformer:
 
 
 def embed_texts(texts: List[str]) -> List[List[float]]:
+    """Embed a list of texts into normalized vectors."""
     if not texts:
         return []
 
@@ -40,6 +42,7 @@ def embed_texts(texts: List[str]) -> List[List[float]]:
 
 
 def embed_query(query: str) -> List[float]:
+    """Embed a single query string into a normalized vector."""
     query = (query or "").strip()
     if not query:
         raise ValueError("Query is empty")

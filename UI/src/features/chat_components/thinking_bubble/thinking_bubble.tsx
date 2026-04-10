@@ -3,6 +3,11 @@ import clsx from 'clsx';
 import { use_chat } from '../../../context/chat_context';
 import styles from './thinking_bubble.module.css'; 
 
+/**
+ * *
+ *  * Thinking Bubble functionality.
+ *  * @returns {any} The computed result.
+ */
 export const ThinkingBubble = () => {
   const { loading_step, loading_progress, cancel_request } = use_chat();
 

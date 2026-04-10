@@ -104,6 +104,11 @@ const DOMAIN_SCHEMAS: Record<string, { label: string, columns: { key: string, la
   }
 };
 
+/**
+ * *
+ *  * Data Manager functionality.
+ *  * @returns {any} The computed result.
+ */
 export const DataManager = () => {
   const [activeTab, setActiveTab] = useState<string>('locations');
   const [data, setData] = useState<any[]>([]);

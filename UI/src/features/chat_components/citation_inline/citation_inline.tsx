@@ -6,6 +6,12 @@ interface CitationInlineProps {
   id: string; 
 }
 
+/**
+ * *
+ *  * Citation Inline functionality.
+ *  * @param {any} { id } - The { id } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const CitationInline: React.FC<CitationInlineProps> = ({ id }) => {
   const { messages, set_viewing_citation } = use_chat();
   const [isHovered, setIsHovered] = useState(false);

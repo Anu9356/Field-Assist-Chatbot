@@ -6,6 +6,7 @@ from .db import _conn
 logger = get_logger("metadata.chunks")
 
 def chunk_exists(content_hash: str) -> bool:
+    """Return True if a chunk with this hash already exists."""
     q = "SELECT 1 FROM chunk_metadata WHERE content_hash=%s LIMIT 1;"
     with _conn() as conn:
         with conn.cursor() as cur:
@@ -13,6 +14,7 @@ def chunk_exists(content_hash: str) -> bool:
             return cur.fetchone() is not None
 
 def upsert_chunk_metadata(rows: List[Dict[str, Any]]) -> None:
+    """Upsert chunk metadata rows into Postgres."""
     if not rows: return
     for r in rows:
         r.setdefault("document_id", None)
@@ -38,6 +40,7 @@ def upsert_chunk_metadata(rows: List[Dict[str, Any]]) -> None:
     logger.info("chunk_metadata upserted", extra={"rows": len(rows)})
 
 def fetch_metadata_by_hashes(content_hashes: List[str]) -> List[Dict[str, Any]]:
+    """Fetch chunk metadata for a list of hashes."""
     if not content_hashes: return []
     q = "SELECT * FROM chunk_metadata WHERE content_hash = ANY(%s);"
     with _conn() as conn:
@@ -46,6 +49,7 @@ def fetch_metadata_by_hashes(content_hashes: List[str]) -> List[Dict[str, Any]]:
             return cur.fetchall() or []
 
 def get_chunk_by_vector_id(content_hash: str) -> Optional[Dict[str, Any]]:
+    """Fetch a single chunk metadata row by content hash."""
     q = "SELECT * FROM chunk_metadata WHERE content_hash=%s LIMIT 1;"
     with _conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -53,6 +57,7 @@ def get_chunk_by_vector_id(content_hash: str) -> Optional[Dict[str, Any]]:
             return cur.fetchone()
 
 def delete_document(document_name: str) -> List[str]:
+    """Delete chunk metadata by document name and return hashes removed."""
     q_select = "SELECT content_hash FROM chunk_metadata WHERE document_name=%s;"
     q_delete = "DELETE FROM chunk_metadata WHERE document_name=%s;"
     with _conn() as conn:
@@ -64,6 +69,7 @@ def delete_document(document_name: str) -> List[str]:
     return hashes
 
 def delete_by_object_key(object_key: str) -> List[str]:
+    """Delete chunk metadata by object key and return hashes removed."""
     q_select = "SELECT content_hash FROM chunk_metadata WHERE object_key=%s;"
     q_delete = "DELETE FROM chunk_metadata WHERE object_key=%s;"
     with _conn() as conn:

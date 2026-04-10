@@ -4,6 +4,11 @@ import { api } from '../../../services/api';
 import { AlertCircle, Clock, CheckCircle, ExternalLink, Filter } from 'lucide-react';
 import styles from './discrepancy_manager.module.css';
 
+/**
+ * *
+ *  * Discrepancy Manager functionality.
+ *  * @returns {any} The computed result.
+ */
 export const DiscrepancyManager: React.FC = () => {
   const [discrepancies, setDiscrepancies] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);

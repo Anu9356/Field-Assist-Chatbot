@@ -154,6 +154,7 @@ class DiscrepancyUpdate(BaseModel):
 
 @app.post("/chat/new")
 def create_new_chat(title: Optional[str] = None, user=Depends(get_current_user)):
+    """Create a new chat session for the current user/guest."""
     user_id = user.get("user_id")
     role = user.get("role")
     
@@ -203,6 +204,7 @@ def create_new_chat(title: Optional[str] = None, user=Depends(get_current_user))
 
 @app.get("/chat/list")
 def list_chats(user=Depends(get_current_user)):
+    """List chat sessions for the current user/guest."""
     user_id = user.get("user_id")
     role = user.get("role")
     
@@ -215,6 +217,7 @@ def list_chats(user=Depends(get_current_user)):
 
 @app.get("/chat/{session_id}/history")
 def get_chat_history(session_id: str, user=Depends(get_current_user)):
+    """Return session history normalized to the UI message shape."""
     history = get_full_chat_history(session_id)
 
     def _maybe_json(val):
@@ -328,6 +331,7 @@ def get_chat_history(session_id: str, user=Depends(get_current_user)):
 
 
 def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
+    """Parse ISO-8601 datetime strings, supporting trailing 'Z'."""
     if not value:
         return None
     try:
@@ -342,6 +346,7 @@ def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
 
 
 def _summary(text: str, max_len: int = 160) -> str:
+    """Create a short single-line summary for previews."""
     txt = (text or "").strip().replace("\n", " ")
     if len(txt) <= max_len:
         return txt
@@ -349,10 +354,12 @@ def _summary(text: str, max_len: int = 160) -> str:
 
 
 def _deep_link(session_id: str, message_id: str) -> str:
+    """Build a deep link to a specific message within a chat."""
     return f"/chat?session_id={session_id}#message-{message_id}"
 
 
 def _auto_title(query: str, answer: str, max_len: int = 12) -> str:
+    """Generate a compact title from the initial query/answer."""
     q = re.sub(r"\s+", " ", (query or "").strip())
     a = re.sub(r"\s+", " ", (answer or "").strip())
     if not q:
@@ -368,6 +375,7 @@ def _auto_title(query: str, answer: str, max_len: int = 12) -> str:
 
 
 def _safe_user_id(user) -> Dict[str, Optional[str]]:
+    """Normalize user identity into user_id/guest_id fields."""
     user_id = user.get("user_id")
     role = user.get("role")
     out = {"role": role, "user_id": None, "guest_id": None}
@@ -383,6 +391,7 @@ def _safe_user_id(user) -> Dict[str, Optional[str]]:
 
 @app.delete("/chat/{session_id}")
 def delete_chat(session_id: str, user=Depends(get_current_user)):
+    """Delete a chat session owned by the current user/guest."""
     ident = _safe_user_id(user)
     if ident["role"] == "guest" or ident["user_id"] is None:
         deleted = delete_chat_session(session_id, guest_id=ident["guest_id"])
@@ -408,6 +417,7 @@ def update_chat_title_endpoint(
     req: ChatTitleUpdateRequest,
     user=Depends(get_current_user),
 ):
+    """Update a chat session title after validation and ownership checks."""
     title = (req.title or "").strip()
     if not title:
         raise HTTPException(status_code=400, detail="Title cannot be empty")
@@ -442,6 +452,7 @@ def search_chat_history(
     offset: int = Query(0, ge=0),
     user=Depends(get_current_user),
 ):
+    """Search chat messages by keyword and optional time range."""
     if not query and not start_date and not end_date:
         return {"results": [], "count": 0}
 
@@ -493,6 +504,7 @@ def create_bookmark_for_message(
     req: BookmarkCreateRequest,
     user=Depends(get_current_user),
 ):
+    """Create a bookmark for a specific message."""
     user_id = user.get("user_id")
     role = user.get("role")
     try:
@@ -529,6 +541,7 @@ def get_bookmarks(
     offset: int = Query(0, ge=0),
     user=Depends(get_current_user),
 ):
+    """List bookmarks for the current user/guest."""
     user_id = user.get("user_id")
     role = user.get("role")
     if role == "guest":
@@ -554,6 +567,7 @@ def get_bookmarks(
 
 @app.delete("/chat/bookmarks/{bookmark_id}")
 def remove_bookmark(bookmark_id: str, user=Depends(get_current_user)):
+    """Delete a bookmark by id for the current user/guest."""
     user_id = user.get("user_id")
     role = user.get("role")
     if role == "guest":
@@ -569,6 +583,7 @@ def remove_bookmark(bookmark_id: str, user=Depends(get_current_user)):
 
 @app.post("/discrepancy")
 async def report_discrepancy(req: DiscrepancyRequest, user=Depends(get_current_user)):
+    """Analyze and store a field discrepancy report, then notify admins."""
     user_id = user.get("user_id")
     if user_id is None:
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -624,11 +639,13 @@ def get_all_discrepancies(
     offset: int = Query(0, ge=0),
     user=Depends(require_admin)
 ):
+    """Admin-only list of discrepancies with optional filters."""
     results = list_discrepancies(limit=limit, offset=offset, status=status, work_order_id=work_order_id)
     return {"results": results, "count": len(results)}
 
 @app.get("/discrepancy/{discrepancy_id}")
 def get_discrepancy(discrepancy_id: str, user=Depends(get_current_user)):
+    """Fetch a specific discrepancy by id."""
     disc = get_discrepancy_by_id(discrepancy_id)
     if not disc:
         raise HTTPException(status_code=404, detail="Discrepancy not found")
@@ -640,6 +657,7 @@ def update_discrepancy(
     req: DiscrepancyUpdate,
     user=Depends(require_admin)
 ):
+    """Admin-only update of discrepancy status and guidance."""
     updated = update_discrepancy_status(
         discrepancy_id=discrepancy_id,
         status=req.status,
@@ -669,6 +687,7 @@ def get_notifications(
     offset: int = Query(0, ge=0),
     user=Depends(get_current_user)
 ):
+    """Return notifications for the current user."""
     user_id = user.get("user_id")
     role = user.get("role")
     if user_id is None:
@@ -679,6 +698,7 @@ def get_notifications(
 
 @app.patch("/notifications/{notification_id}/read")
 def read_notification(notification_id: str, user=Depends(get_current_user)):
+    """Mark a notification as read."""
     user_id = user.get("user_id")
     if user_id is None:
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -715,6 +735,7 @@ def ensure_nltk_nonfatal() -> bool:
 
 @app.on_event("startup")
 def startup():
+    """Initialize DB schemas, collections, and MinIO bucket at startup."""
     startup_logger.info("Starting application initialization")
     ensure_nltk_nonfatal()
     init_metadata_table()
@@ -747,6 +768,7 @@ def _dedup_citations(citations: list) -> list:
 
 @app.get("/health")
 def health():
+    """Simple liveness probe."""
     return {"status": "ok"}
 
 
@@ -814,6 +836,7 @@ def proxy_page(bucket: str = Query(...), key: str = Query(...), page: int = Quer
 
 
 def _auth_ok(request: Request) -> bool:
+    """Validate the MinIO webhook auth header against the expected token."""
     expected = os.getenv("MINIO_WEBHOOK_TOKEN", "minio-secret")
     auth = request.headers.get("Authorization", "") or ""
 
@@ -851,6 +874,7 @@ async def minio_event(request: Request, background: BackgroundTasks):
 
 
 def _extract_records(payload):
+    """Normalize MinIO webhook payload into a list of S3 records."""
     if isinstance(payload, dict):
         return payload.get("Records") or []
     if isinstance(payload, list):
@@ -1020,6 +1044,7 @@ def query_rag(
     user=Depends(get_current_user),
     debug: bool = Query(False, description="Return full response when true")
 ):
+    """Run the RAG pipeline for a session and return UI-ready response fields."""
     user_id = user.get("user_id")
     session_status = (get_chat_session_status(session_id) or "").lower()
     if session_status in {"completed", "escalated", "closed"}:
@@ -1103,6 +1128,7 @@ def query_rag(
 
 
 def require_admin(user=Depends(get_current_user)):
+    """Guard dependency that enforces admin access."""
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     return user
@@ -1254,6 +1280,7 @@ def admin_clear_diagram_index():
 
 @app.post("/admin/reindex")
 def admin_reindex(prefix: Optional[str] = None, limit: Optional[int] = None, user=Depends(require_admin)):
+    """Reindex documents from MinIO, optionally filtered by prefix/limit."""
     bucket = MINIO_BUCKET
 
     try:
@@ -1326,6 +1353,7 @@ def admin_delete_document(
     
     # Define vector deletion callback
     def delete_vectors_fn(content_hashes):
+        """Delete vectors for given content hashes and object key."""
         if content_hashes:
             delete_vectors(content_hashes)
             delete_vectors_by_object_key(object_key)
@@ -1360,6 +1388,7 @@ def admin_update_document(
     bucket: str = Query(None, description="MinIO bucket (defaults to MINIO_BUCKET)"),
     user=Depends(require_admin)
 ):
+    """Re-ingest a single document key and refresh vectors."""
     bucket = bucket or MINIO_BUCKET
     document_name = object_key
 
@@ -1396,6 +1425,7 @@ def admin_update_document(
 
 @app.get("/admin/self-check")
 def self_check(user=Depends(require_admin)):
+    """Run a lightweight health check of MinIO, Qdrant, and Postgres."""
     checks = {}
 
     # MinIO

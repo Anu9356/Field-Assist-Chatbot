@@ -12,6 +12,12 @@ import 'react-pdf/dist/Page/TextLayer.css';
 pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
 // Helper to determine file type
+/**
+ * *
+ *  * Get File Type functionality.
+ *  * @param {string} filename - The filename parameter.
+ *  * @returns {any} The computed result.
+ */
 const getFileType = (filename: string) => {
   const ext = filename.split('.').pop()?.toLowerCase() || '';
   if (['pdf'].includes(ext)) return 'pdf';
@@ -21,6 +27,11 @@ const getFileType = (filename: string) => {
   return 'other';
 };
 
+/**
+ * *
+ *  * Source Viewer functionality.
+ *  * @returns {any} The computed result.
+ */
 export const SourceViewer = () => {
   const { viewing_citation, set_viewing_citation } = use_chat();
   const [numPages, setNumPages] = useState<number | null>(null);

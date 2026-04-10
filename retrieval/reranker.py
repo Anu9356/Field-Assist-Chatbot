@@ -23,6 +23,7 @@ RERANKER_GAP_THRESHOLD = float(os.getenv("RERANKER_GAP_THRESHOLD", "3.0"))
 
 
 def get_reranker() -> CrossEncoder:
+    """Load and cache the cross-encoder reranker model."""
     global _reranker_model, _reranker_device
 
     if _reranker_model is not None:
@@ -53,6 +54,7 @@ def get_reranker() -> CrossEncoder:
 
 
 def _build_rerank_text(chunk: Dict[str, Any]) -> str:
+    """Build a rich text string for reranker scoring."""
     payload = chunk.get("payload") or chunk.get("metadata") or {}
     text = (payload.get("text") or chunk.get("text") or "").strip()
 

@@ -43,6 +43,7 @@ _RE_FACT_LINE = re.compile(
 )
 
 def _extract_facts(text: str, max_facts: int = 80) -> List[str]:
+    """Extract high-signal fact lines from text."""
     facts: List[str] = []
     for ln in text.splitlines():
         stripped = ln.strip()
@@ -53,6 +54,7 @@ def _extract_facts(text: str, max_facts: int = 80) -> List[str]:
     return facts
 
 def _split_by_separators(text: str) -> List[Dict]:
+    """Split text into sections using separator lines as boundaries."""
     lines = text.splitlines()
     sections: List[Dict] = []
     current_heading = "Document Overview"
@@ -82,6 +84,7 @@ def _split_by_separators(text: str) -> List[Dict]:
     return sections
 
 def _split_by_markdown(text: str) -> List[Dict]:
+    """Split Markdown text into heading-based sections."""
     chunks = re.split(r"(?m)^(#{1,3}\s+.+)$", text)
     if len(chunks) <= 1:
         return []
@@ -99,6 +102,7 @@ def _split_by_markdown(text: str) -> List[Dict]:
     return sections
 
 def load_txt(path: str, encoding: str = "utf-8") -> List[Dict[str, Any]]:
+    """Load a plain-text file into sectioned page dictionaries."""
     start = time.perf_counter()
     path_obj = Path(path).resolve()
 

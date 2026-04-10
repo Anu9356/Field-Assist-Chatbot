@@ -14,6 +14,7 @@ MAX_RETRIES = int(os.getenv("N8N_MAX_RETRIES", "3"))
 
 
 def _post_to_n8n(url: str, token: str, payload: dict, label: str):
+    """POST a payload to n8n with retries and basic error handling."""
     if not url:
         raise HTTPException(status_code=500, detail=f"{label} not configured")
 
@@ -58,8 +59,10 @@ def _post_to_n8n(url: str, token: str, payload: dict, label: str):
 
 
 def send_to_n8n(payload: dict):
+    """Send a payload to the main n8n webhook."""
     return _post_to_n8n(N8N_URL, N8N_TOKEN, payload, "N8N_WEBHOOK_URL")
 
 
 def send_to_n8n_field_assist(payload: dict):
+    """Send a payload to the field-assist n8n webhook."""
     return _post_to_n8n(N8N_FIELD_ASSIST_URL, N8N_TOKEN, payload, "N8N_FIELD_ASSIST_WEBHOOK_URL")

@@ -12,6 +12,26 @@ interface VoiceStatusBannersProps {
   onExitVoiceMode: () => void;
 }
 
+/**
+ * *
+ *  * Voice Status Banners functionality.
+ *  * @param {any} {
+ *   browserInfo,
+ *   qualityAlert,
+ *   isContinuousMode,
+ *   audioLevel,
+ *   onResetFailure,
+ *   onExitVoiceMode
+ * } - The {
+ *   browserInfo,
+ *   qualityAlert,
+ *   isContinuousMode,
+ *   audioLevel,
+ *   onResetFailure,
+ *   onExitVoiceMode
+ * } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const VoiceStatusBanners: React.FC<VoiceStatusBannersProps> = ({
   browserInfo,
   qualityAlert,

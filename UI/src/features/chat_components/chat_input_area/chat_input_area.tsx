@@ -21,6 +21,22 @@ interface ChatInputAreaProps {
   onReportMismatch: () => void;
 }
 
+/**
+ * *
+ *  * Chat Input Area functionality.
+ *  * @param {any} {
+ *   input, setInput, isThinking, isListening, isContinuousMode,
+ *   autoSendEnabled, onToggleAutoSend, onMicClick, onSubmit,
+ *   countdown, onCancelCountdown, voiceError, onClearError, readOnly,
+ *   onReportMismatch
+ * } - The {
+ *   input, setInput, isThinking, isListening, isContinuousMode,
+ *   autoSendEnabled, onToggleAutoSend, onMicClick, onSubmit,
+ *   countdown, onCancelCountdown, voiceError, onClearError, readOnly,
+ *   onReportMismatch
+ * } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
   input, setInput, isThinking, isListening, isContinuousMode,
   autoSendEnabled, onToggleAutoSend, onMicClick, onSubmit,

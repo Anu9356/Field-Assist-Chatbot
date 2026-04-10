@@ -14,6 +14,7 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
 
 @router.post("/register", response_model=TokenResponse)
 def register(req: RegisterRequest):
+    """Register a new user and return an access token."""
     existing = get_user_by_email(req.email)
     if existing:
         raise HTTPException(status_code=400, detail="User already exists")
@@ -33,6 +34,7 @@ def register(req: RegisterRequest):
 
 @router.post("/login", response_model=TokenResponse)
 def login(req: LoginRequest):
+    """Authenticate a user and return an access token."""
     user = get_user_by_email(req.email)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -54,6 +56,7 @@ def login(req: LoginRequest):
 
 @router.post("/guest", response_model=TokenResponse)
 def guest_login():
+    """Create a guest identity and return a guest access token."""
     guest_id = str(uuid.uuid4())
     guest_name = "Guest User"
     

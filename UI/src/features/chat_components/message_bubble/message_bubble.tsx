@@ -26,6 +26,12 @@ interface MessageBubbleProps {
   message: Message;
 }
 
+/**
+ * *
+ *  * Message Bubble functionality.
+ *  * @param {any} { message } - The { message } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   const is_user = message.role === 'user';
   const { speak, cancel, is_speaking, activeMessageId } = use_voice();

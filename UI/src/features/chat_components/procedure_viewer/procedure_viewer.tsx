@@ -15,6 +15,11 @@ interface ProcedureContextType {
 
 const ProcedureContext = createContext<ProcedureContextType | null>(null);
 
+/**
+ * *
+ *  * Use Procedure functionality.
+ *  * @returns {any} The computed result.
+ */
 export const useProcedure = () => useContext(ProcedureContext);
 
 interface ProcedureViewerProps {
@@ -22,6 +27,12 @@ interface ProcedureViewerProps {
   citations?: Citation[];
 }
 
+/**
+ * *
+ *  * Procedure Viewer functionality.
+ *  * @param {any} { children, citations } - The { children, citations } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ProcedureViewer: React.FC<ProcedureViewerProps> = ({ children, citations }) => {
   const [stepState, setStepState] = useState<Record<string, boolean>>({});
   const { set_viewing_citation } = use_chat();
@@ -116,6 +127,12 @@ interface ProcedureStepProps {
   children: React.ReactNode;
 }
 
+/**
+ * *
+ *  * Procedure Step functionality.
+ *  * @param {any} { children, ...props } - The { children, ...props } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ProcedureStep: React.FC<ProcedureStepProps> = ({ children, ...props }) => {
   const context = useProcedure();
   const id = React.useId();

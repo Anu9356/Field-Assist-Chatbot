@@ -16,6 +16,30 @@ interface ChatHeaderProps {
   onNotificationClick?: (discrepancyId: string) => void;
 }
 
+/**
+ * *
+ *  * Chat Header functionality.
+ *  * @param {any} { 
+ *   onOpenSidebar, 
+ *   isContinuousMode, 
+ *   onToggleVoiceMode, 
+ *   onOpenHelp, 
+ *   onOpenMicTest,
+ *   onEndChat,
+ *   onLogout,
+ *   onNotificationClick
+ * } - The { 
+ *   onOpenSidebar, 
+ *   isContinuousMode, 
+ *   onToggleVoiceMode, 
+ *   onOpenHelp, 
+ *   onOpenMicTest,
+ *   onEndChat,
+ *   onLogout,
+ *   onNotificationClick
+ * } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ChatHeader: React.FC<ChatHeaderProps> = ({ 
   onOpenSidebar, 
   isContinuousMode, 

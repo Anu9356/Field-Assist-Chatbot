@@ -29,6 +29,7 @@ except Exception as e:
     raise
 
 def ensure_bucket(bucket: str) -> None:
+    """Ensure a bucket exists, creating it if necessary."""
     try:
         if not minio_client.bucket_exists(bucket):
             minio_client.make_bucket(bucket)
@@ -39,6 +40,7 @@ def ensure_bucket(bucket: str) -> None:
 
 
 def download_object(bucket: str, object_key: str, dest_dir: Optional[str] = None) -> str:
+    """Download a MinIO object to a local path and return that path."""
     dest_dir = dest_dir or tempfile.mkdtemp(prefix="minio-download-")
     Path(dest_dir).mkdir(parents=True, exist_ok=True)
 
@@ -59,6 +61,7 @@ def download_object(bucket: str, object_key: str, dest_dir: Optional[str] = None
 
 
 def upload_file(bucket: str, object_key: str, local_path: str, content_type: str = "application/pdf") -> None:
+    """Upload a local file to MinIO."""
     ensure_bucket(bucket)
 
     local_path = str(Path(local_path).resolve())
@@ -80,6 +83,7 @@ def upload_file(bucket: str, object_key: str, local_path: str, content_type: str
 
 
 def delete_object(bucket: str, object_key: str) -> None:
+    """Delete an object from MinIO."""
     logger.info("Deleting object from MinIO", extra={"bucket": bucket, "object_key": object_key})
     try:
         minio_client.remove_object(bucket, object_key)
@@ -97,6 +101,7 @@ def presigned_get_url(bucket: str, object_key: str, expiry_seconds: int = 3600) 
 
 
 def list_objects(bucket: str, prefix: Optional[str] = None) -> List[str]:
+    """List object keys in a bucket, optionally filtered by prefix."""
     keys: List[str] = []
     try:
         for obj in minio_client.list_objects(bucket, prefix=prefix, recursive=True):

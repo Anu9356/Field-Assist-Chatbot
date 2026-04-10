@@ -21,6 +21,7 @@ _CITATION_RE = re.compile(r"\s*\[\d+\]", re.IGNORECASE)
 class MemoryManager:
 
     def __init__(self, llm):
+        """Initialize the memory manager with an LLM adapter."""
         self.llm = llm
 
     def build_memory(self, session_id: str) -> ConversationSummaryBufferMemory:
@@ -221,5 +222,6 @@ Summary:"""
         }
 
     def evict(self, session_id: str):
+        """Evict a session from the in-memory cache."""
         memory_cache.pop(session_id, None)
         logger.info(f"Evicted RAM cache for session={session_id}")

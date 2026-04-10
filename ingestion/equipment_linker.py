@@ -122,6 +122,7 @@ def upsert_equipment(equipment_names: List[str]) -> Dict[str, int]:
 # 3️⃣ Link document ↔ equipment
 # -------------------------------
 def link_document_equipment(document_id: str, equipment_ids: List[int]):
+    """Create document-to-equipment links for the given ids."""
     if not equipment_ids:
         return
 

@@ -13,6 +13,7 @@ logger = get_logger("ingestion.work_order_extractor")
 # CLEAN LLM OUTPUT
 # ──────────────────────────────────────────────────────────────
 def _clean_llm_output(text: str) -> str:
+    """Normalize LLM output and extract JSON-like content."""
     if not text:
         return ""
 
@@ -30,6 +31,7 @@ def _clean_llm_output(text: str) -> str:
 # SAFE JSON PARSER
 # ──────────────────────────────────────────────────────────────
 def _safe_json_loads(text: str) -> Any:
+    """Safely parse JSON, logging errors and returning None on failure."""
     try:
         return json.loads(text)
     except Exception:
@@ -41,6 +43,7 @@ def _safe_json_loads(text: str) -> Any:
 # CHUNK TEXT (VERY IMPORTANT)
 # ──────────────────────────────────────────────────────────────
 def _chunk_text(text: str, chunk_size: int = 6000) -> List[str]:
+    """Split text into fixed-size chunks for LLM processing."""
     return [text[i:i + chunk_size] for i in range(0, len(text), chunk_size)]
 
 
@@ -48,6 +51,7 @@ def _chunk_text(text: str, chunk_size: int = 6000) -> List[str]:
 # LLM CALL WITH RETRY + RATE LIMIT HANDLING
 # ──────────────────────────────────────────────────────────────
 def _call_llm(prompt: str) -> str:
+    """Call the LLM with retry on rate limits."""
     for attempt in range(3):
         try:
             return ask_grok(prompt, temperature=0.0, max_tokens=500)
@@ -69,6 +73,7 @@ def _call_llm(prompt: str) -> str:
 # EXTRACT FROM SINGLE CHUNK
 # ──────────────────────────────────────────────────────────────
 def _extract_from_chunk(chunk: str) -> List[Dict[str, Any]]:
+    """Extract work order entities from a single text chunk."""
     prompt = f"""
 Extract ALL work orders from the document chunk.
 
@@ -137,6 +142,7 @@ Chunk:
 # MAIN FUNCTION (CHUNKED EXTRACTION)
 # ──────────────────────────────────────────────────────────────
 def extract_work_orders(text: str, document_name: str) -> List[Dict[str, Any]]:
+    """Extract work orders from document text using chunked LLM calls."""
     logger.info("Starting extraction", extra={"doc": document_name})
 
     if not text:

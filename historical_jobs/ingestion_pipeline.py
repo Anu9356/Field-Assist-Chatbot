@@ -9,6 +9,7 @@ logger = get_logger("historical_jobs.ingestion")
 
 
 def ingest_historical_jobs(job, session_id, user):   # ← `jobs` → `job`
+    """Persist a historical job and index it in the vector store."""
 
     if not job:
         logger.warning("No job received for ingestion")

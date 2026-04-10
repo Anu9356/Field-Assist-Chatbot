@@ -12,6 +12,12 @@ interface SidebarProps {
   on_close: () => void;
 }
 
+/**
+ * *
+ *  * Chat Sidebar functionality.
+ *  * @param {any} { is_mobile_open, on_close } - The { is_mobile_open, on_close } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ChatSidebar: React.FC<SidebarProps> = ({ is_mobile_open, on_close }) => {
   const { 
     sessions, 

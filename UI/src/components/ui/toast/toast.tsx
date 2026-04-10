@@ -11,6 +11,12 @@ interface ToastProps {
   onClose: () => void;
 }
 
+/**
+ * *
+ *  * Toast functionality.
+ *  * @param {any} { message, type, onClose } - The { message, type, onClose } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const Toast: React.FC<ToastProps> = ({ message, type, onClose }) => {
   useEffect(() => {
     const timer = setTimeout(onClose, 4000);

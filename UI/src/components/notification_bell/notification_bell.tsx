@@ -9,6 +9,12 @@ interface NotificationBellProps {
   onNotificationClick?: (discrepancyId: string) => void;
 }
 
+/**
+ * *
+ *  * Notification Bell functionality.
+ *  * @param {any} { className, onNotificationClick } - The { className, onNotificationClick } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const NotificationBell: React.FC<NotificationBellProps> = ({ className, onNotificationClick }) => {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);

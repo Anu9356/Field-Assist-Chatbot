@@ -7,6 +7,12 @@ interface ComparisonPanelProps {
   comparison: ComparisonResponse;
 }
 
+/**
+ * *
+ *  * Comparison Panel functionality.
+ *  * @param {any} { comparison } - The { comparison } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ComparisonPanel: React.FC<ComparisonPanelProps> = ({ comparison }) => {
   const [expandProcedures, setExpandProcedures] = useState(false);
 
