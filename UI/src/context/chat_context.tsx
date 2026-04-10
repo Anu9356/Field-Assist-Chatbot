@@ -45,6 +45,12 @@ interface ChatContextType {
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
 
+/**
+ * *
+ *  * Chat Provider functionality.
+ *  * @param {{ children: ReactNode }} { children } - The { children } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ChatProvider = ({ children }: { children: ReactNode }) => {
   // Data State
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -422,6 +428,11 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
   );
 };
 
+/**
+ * *
+ *  * Use_chat functionality.
+ *  * @returns {any} The computed result.
+ */
 export const use_chat = () => {
   const context = useContext(ChatContext);
   if (!context) throw new Error('use_chat must be used within a ChatProvider');

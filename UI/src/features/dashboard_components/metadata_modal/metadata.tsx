@@ -9,6 +9,12 @@ interface Props {
   onSave: (id: string, updates: Partial<Document>) => void;
 }
 
+/**
+ * *
+ *  * Metadata Modal functionality.
+ *  * @param {any} { doc, isOpen, onClose, onSave } - The { doc, isOpen, onClose, onSave } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const MetadataModal: React.FC<Props> = ({ doc, isOpen, onClose, onSave }) => {
   const [name, setName] = useState(doc.name);
   const [tags, setTags] = useState(doc.tags?.join(', ') || '');

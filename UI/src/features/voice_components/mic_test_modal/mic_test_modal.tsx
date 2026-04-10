@@ -8,6 +8,12 @@ interface MicTestModalProps {
   onClose: () => void;
 }
 
+/**
+ * *
+ *  * Mic Test Modal functionality.
+ *  * @param {any} { isOpen, onClose } - The { isOpen, onClose } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const MicTestModal: React.FC<MicTestModalProps> = ({ isOpen, onClose }) => {
   const [step, setStep] = useState<'request' | 'testing' | 'review' | 'error'>('request');
   const [audioLevel, setAudioLevel] = useState(0); // 0 to 100

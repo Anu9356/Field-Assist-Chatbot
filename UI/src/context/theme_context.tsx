@@ -9,6 +9,12 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
+/**
+ * *
+ *  * Theme Provider functionality.
+ *  * @param {any} { children } - The { children } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Check local storage or system preference
   const [theme, setTheme] = useState<Theme>(() => {
@@ -36,6 +42,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 };
 
+/**
+ * *
+ *  * Use Theme functionality.
+ *  * @returns {any} The computed result.
+ */
 export const useTheme = () => {
   const context = useContext(ThemeContext);
   if (!context) throw new Error('useTheme must be used within a ThemeProvider');

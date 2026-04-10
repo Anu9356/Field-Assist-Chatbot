@@ -23,12 +23,14 @@ SECTION_PATTERNS = [
 
 
 def _clean(s: str) -> str:
+    """Normalize whitespace and clamp to a safe length."""
     s = (s or "").strip()
     s = re.sub(r"\s+", " ", s)
     return s[:160]
 
 
 def heuristic_section(text: str) -> Optional[str]:
+    """Infer a section title using regex heuristics."""
     if not text:
         return None
 
@@ -64,6 +66,7 @@ def heuristic_section(text: str) -> Optional[str]:
 
 
 def llm_section(text: str) -> Optional[str]:
+    """Infer a section title using the LLM as fallback."""
     if not text or len(text.strip()) < 40:
         return None
 

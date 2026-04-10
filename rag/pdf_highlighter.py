@@ -12,6 +12,7 @@ logger = get_logger("rag.pdf_highlighter")
 
 
 def _normalize_for_search(s: str) -> str:
+    """Normalize text to improve PDF search matching."""
     s = (s or "").strip()
     s = s.replace("(cid:127)", " ")
     s = re.sub(r"\s+", " ", s)

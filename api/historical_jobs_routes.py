@@ -17,6 +17,7 @@ async def ingest_jobs(
     body: dict = Body(...),
     user=Depends(get_current_user),
 ):
+    """Validate and ingest a historical job record for a session."""
     status = (body.get("work_order_status") or "").lower()
     status_map = {
         "open": "Open",
@@ -84,6 +85,7 @@ def get_job_history(
     limit: int = 5,
     offset: int = 0
 ):
+    """Search job history using LLM-extracted filters."""
     # 🔥 LLM extraction
     filters = extract_filters_with_llm(query)
 
@@ -106,6 +108,7 @@ def get_work_orders(
     user_id: int = Query(..., description="Technician user ID"),
     user=Depends(get_current_user),
 ):
+    """Return work orders assigned to the given technician."""
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
@@ -138,6 +141,7 @@ def get_equipment(
     work_order_id: str = Query(..., description="Work order ID e.g. WO2"),
     user=Depends(get_current_user),
 ):
+    """Fetch equipment details for a work order id."""
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""

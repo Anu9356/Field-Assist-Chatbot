@@ -1,0 +1,416 @@
+{
+  "name": "Work_order_tool",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// Works for both direct Postman calls and AI Agent HTTP tool calls\nconst raw = $input.first().json;\nconst body = raw.body || raw;\n\nconst query      = ( $input.first().json.query     || '').trim();\nconst session_id = ( $input.first().json.session_id|| '').trim();\nconst user_id    = parseInt( $input.first().json.user_id|| 0);\n\nif (!query)   throw new Error('Missing: query');\nif (!user_id) throw new Error('Missing: user_id');\n\nreturn [{ json: { query, session_id, user_id } }];"
+      },
+      "id": "3c53d93b-dfee-492f-9021-47d7b84d48eb",
+      "name": "Extract Inputs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  wo.work_order_id,\n  wo.title,\n  wo.status,\n  wo.priority,\n  wo.work_type,\n  wo.scheduled_date::text,\n  wo.estimated_hrs,\n  wo.special_notes,\n  wo.location_id,\n  wo.equipment_id,\n  wo.procedure_id,\n  l.name  AS location_name,\n  ea.equipment_name,\n  ea.equipment_type,\n  ea.manufacturer,\n  ea.model,\n  ea.voltage_rating\nFROM work_orders wo\nJOIN locations      l  ON wo.location_id  = l.location_id\nJOIN equipment_assets ea ON wo.equipment_id = ea.equipment_id\nWHERE wo.assignee_id = {{ $json.user_id }}\nORDER BY wo.scheduled_date, wo.priority DESC",
+        "options": {}
+      },
+      "id": "3af5c8ae-2fac-4ece-a027-d23efa7905a8",
+      "name": "Fetch User Work Orders",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        448,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Nd0j1gDAfAZrEzKJ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the user context string for the LLM\n// This is the security boundary — LLM only knows about this user's WOs\n\nconst rows = $input.all().map(i => i.json);\nconst extractedInputs = $('Extract Inputs').first().json;\n\nif (!rows || rows.length === 0) {\n  // User has no work orders — return early with safe message\n  return [{\n    json: {\n      skip_llm: true,\n      final_answer: \"You have no work orders assigned to you at this time.\"\n    }\n  }];\n}\n\nconst wo_ids = rows.map(r => r.work_order_id);\n\n// Build a readable context block of user's WOs\nconst wo_summary = rows.map(r =>\n  `- ${r.work_order_id}: \"${r.title}\" | Status: ${r.status} | Priority: ${r.priority} | Type: ${r.work_type} | Location: ${r.location_name} | Equipment: ${r.equipment_name} (${r.equipment_type}) | Scheduled: ${r.scheduled_date || 'Not set'} | Est. hours: ${r.estimated_hrs || 'N/A'}${r.special_notes ? ' | Notes: ' + r.special_notes : ''}`\n).join('\\n');\n\nreturn [{\n  json: {\n    skip_llm:    false,\n    query:       extractedInputs.query,\n    user_id:     extractedInputs.user_id,\n    session_id:  extractedInputs.session_id,\n    wo_ids:      wo_ids,\n    wo_ids_sql:  wo_ids.map(id => `'${id}'`).join(', '),\n    wo_summary:  wo_summary,\n    wo_count:    rows.length\n  }\n}];"
+      },
+      "id": "454db5da-960b-4870-ad9b-9f3b81023f80",
+      "name": "Build User Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// If user has no WOs, skip to final answer\nconst data = $input.first().json;\nif (data.skip_llm) {\n  return [{ json: data }];\n}\nreturn [{ json: { ...data, skip_llm: false } }];"
+      },
+      "id": "43f471f0-c26a-4da0-910f-fe1deefb54e9",
+      "name": "Has Work Orders?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "response": {
+            "response": {}
+          }
+        }
+      },
+      "id": "bb9f9e33-24c0-476f-9211-5ff3f67829bf",
+      "name": "Generate SQL (Groq 70b)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1312,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "wMwBxJHctl7889gN",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract SQL from Groq response and validate security\nconst groqResponse = $input.first().json;\nconst context      = $('Build User Context').first().json;\n\n// Parse Groq response\nlet raw_sql = '';\ntry {\n  raw_sql = groqResponse.choices[0].message.content.trim();\n} catch(e) {\n  throw new Error('Failed to parse Groq SQL response: ' + JSON.stringify(groqResponse));\n}\n\n// Strip markdown code fences if LLM added them anyway\nraw_sql = raw_sql\n  .replace(/^```sql\\s*/i, '')\n  .replace(/^```\\s*/i, '')\n  .replace(/\\s*```$/i, '')\n  .replace(/\\\\n/g, ' ')\n  .replace(/\\n/g, ' ')\n  .replace(/\\s+/g, ' ')\n  .trim();\n\n// SECURITY VALIDATION\n// If query touches work_orders, it must be scoped to user's WO IDs\nconst touchesWorkOrders = /\\bwork_orders\\b/i.test(raw_sql);\n\nif (touchesWorkOrders) {\n  const wo_ids = context.wo_ids || [];\n  \n  // Check that at least one of the user's WO IDs appears in the query\n  // OR that assignee_id filter is present\n  const hasWoIdFilter    = wo_ids.some(id => raw_sql.includes(id));\n  const hasAssigneeFilter = /assignee_id/i.test(raw_sql);\n  const hasInClause      = /wo\\.work_order_id\\s+IN/i.test(raw_sql);\n  \n  if (!hasWoIdFilter && !hasAssigneeFilter && !hasInClause) {\n    // LLM forgot the filter — inject it as a hard override\n    const wo_ids_sql = context.wo_ids_sql;\n    const hasWhere = /\\bWHERE\\b/i.test(raw_sql);\n    const hasGroupBy = /\\bGROUP\\s+BY\\b/i.test(raw_sql);\n    const hasOrderBy = /\\bORDER\\s+BY\\b/i.test(raw_sql);\n    const hasLimit   = /\\bLIMIT\\b/i.test(raw_sql);\n    \n    const filter = `wo.work_order_id IN (${wo_ids_sql})`;\n    \n    if (hasWhere) {\n      raw_sql = raw_sql.replace(/\\bWHERE\\b/i, `WHERE ${filter} AND `);\n    } else if (hasGroupBy) {\n      raw_sql = raw_sql.replace(/\\bGROUP\\s+BY\\b/i, `WHERE ${filter}\\nGROUP BY`);\n    } else if (hasOrderBy) {\n      raw_sql = raw_sql.replace(/\\bORDER\\s+BY\\b/i, `WHERE ${filter}\\nORDER BY`);\n    } else if (hasLimit) {\n      raw_sql = raw_sql.replace(/\\bLIMIT\\b/i, `WHERE ${filter}\\nLIMIT`);\n    } else {\n      raw_sql = raw_sql + `\\nWHERE ${filter}`;\n    }\n  }\n}\n\n// Block any dangerous statements (should never happen but safety net)\nconst dangerous = /\\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE)\\b/i;\nif (dangerous.test(raw_sql)) {\n  throw new Error('SECURITY: Generated SQL contains write operation — blocked.');\n}\n\nreturn [{\n  json: {\n    safe_sql:   raw_sql,\n    query:      context.query,\n    session_id: context.session_id,\n    user_id:    context.user_id\n  }\n}];"
+      },
+      "id": "0acb78bc-3aaa-47f5-8fab-7bebb28d0eee",
+      "name": "Validate & Secure SQL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1536,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ $json.safe_sql }}",
+        "options": {}
+      },
+      "id": "90c78a84-192b-4611-8819-2e73e9dc0222",
+      "name": "Run SQL on PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1760,
+        0
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "Nd0j1gDAfAZrEzKJ",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {}
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "id": "e3bc9910-9edf-4982-bcac-aafb99746eae",
+      "name": "Format Answer (Groq 8b)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2176,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "wMwBxJHctl7889gN",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract final answer and return to Python app\nconst data = $input.first().json;\n\n// Handle skip_llm path (user has no work orders)\nif (data.skip_llm && data.final_answer) {\n  return [{ json: { answer: data.final_answer } }];\n}\n\n// Normal path — extract from Groq response\nlet answer = '';\ntry {\n  answer = data.choices[0].message.content.trim();\n} catch(e) {\n  answer = 'Sorry, I could not generate an answer. Please try again.';\n}\n\nreturn [{ json: { answer } }];"
+      },
+      "id": "93253505-02f6-468c-aa7e-b1fc72f306f0",
+      "name": "Build Final Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "3750f486-18b0-4721-8104-fd65b096d1eb",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2304,
+        -464
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const context = $('Build User Context').first().json;\n\nconst body = {\n  model: \"llama-3.3-70b-versatile\",\n  temperature: 0,\n  max_tokens: 500,\n  messages: [\n    {\n      role: \"system\",\n      content: \"You are a PostgreSQL query generator. Output ONLY a valid PostgreSQL SELECT query with no explanation, no markdown, no code fences.\"\n    },\n    {\n      role: \"user\",\n      content: `DATABASE SCHEMA:\n\nlocations(location_id TEXT PK, name TEXT, address TEXT, region TEXT)\nequipment_assets(equipment_id TEXT PK, equipment_name TEXT, equipment_type TEXT, manufacturer TEXT, model TEXT, voltage_rating TEXT, location_id FK, install_date DATE)\nwork_order_types(type_code TEXT PK, type_name TEXT)\nwork_orders(work_order_id TEXT PK, title TEXT, work_type TEXT FK, status TEXT, priority TEXT, location_id FK, equipment_id FK, procedure_id FK, assignee_id INT FK, scheduled_date DATE, estimated_hrs NUMERIC, special_notes TEXT)\nprocedure_templates(procedure_id TEXT PK, title TEXT, work_type FK, equipment_type TEXT, applies_to_location_id FK nullable, version INT, description TEXT)\nprocedure_steps(id SERIAL PK, procedure_id FK, step_number INT, step_desc TEXT, acceptance_criteria TEXT)\nprocedure_tools(id SERIAL PK, procedure_id FK, tool_name TEXT, quantity INT)\nprocedure_ppe(id SERIAL PK, procedure_id FK, ppe_item TEXT)\ninventory(item_id TEXT PK, item_name TEXT, category TEXT, unit TEXT, qty_in_stock INT, min_stock_level INT, warehouse_location TEXT, bin_number TEXT, supplier TEXT, unit_cost_aud NUMERIC)\nprocedure_materials(id SERIAL PK, procedure_id FK, item_id FK, qty_required INT, notes TEXT)\nusers(id INT PK, name TEXT, email TEXT, role TEXT)\n\nSTRICT RULES:\n1. Output ONLY a valid PostgreSQL SELECT query. No explanation. No markdown.\n2. Always alias work_orders as wo.\n3. Always alias equipment_assets as ea.\n4. NEVER query work orders outside this list — hard security rule:\n   Allowed work_order_ids: (${context.wo_ids_sql})\n   Every query touching work_orders MUST include: wo.work_order_id IN (${context.wo_ids_sql})\n5. For materials stock checks always include:\n   CASE WHEN i.qty_in_stock < pm.qty_required THEN 'LOW STOCK' ELSE 'OK' END AS stock_status\n6. Join path for steps/tools/PPE/materials is always through procedure_id:\n   work_orders wo JOIN procedure_steps ps ON wo.procedure_id = ps.procedure_id\n7. LIMIT 100 rows maximum.\n8. Do NOT filter by scheduled_date unless the user explicitly mentions a date or says \"today\".\n9. Today is ${new Date().toISOString().split('T')[0]}.\n\nUSER CONTEXT — this technician's assigned work orders:\n${context.wo_summary}\n\nUSER QUERY:\n${context.query}\n\nSQL:`\n    }\n  ]\n};\n\nreturn [{ json: { body: JSON.stringify(body), query: context.query, session_id: context.session_id, user_id: context.user_id } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1088,
+        0
+      ],
+      "id": "3d88ed75-81f2-467d-9a56-40cfd8183927",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "jsCode": "const sql_node = $('Validate & Secure SQL').first().json;\nconst rows = $input.all().map(i => i.json);\n\nconst body = {\n  model: \"llama-3.1-8b-instant\",\n  temperature: 0.2,\n  max_tokens: 600,\n  messages: [\n    {\n      role: \"system\",\n      content: \"You are a helpful assistant for field technicians. Convert database results into clear plain-English. Number steps if results are procedure steps. Highlight LOW STOCK items. Never mention SQL or databases.\"\n    },\n    {\n      role: \"user\",\n      content: \"Question: \" + sql_node.query + \"\\n\\nResults:\\n\" + JSON.stringify(rows, null, 2) + \"\\n\\nAnswer clearly and helpfully.\"\n    }\n  ]\n};\n\nreturn [{ json: { body: JSON.stringify(body) } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1968,
+        0
+      ],
+      "id": "26883077-70d6-45db-ab57-e31668690e18",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            },
+            {
+              "name": "session_id"
+            },
+            {
+              "name": "user_id"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -64,
+        16
+      ],
+      "id": "b13f3cf7-f205-4721-89c5-02b31a31a322",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "path": "field-assist",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        480,
+        -400
+      ],
+      "id": "919d1450-15a2-4ceb-b9d8-98786271b0fd",
+      "name": "Webhook",
+      "webhookId": "bb80089c-3a6b-4d90-b842-f32161eb0d4a"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Extract Inputs": {
+      "main": [
+        [
+          {
+            "node": "Fetch User Work Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch User Work Orders": {
+      "main": [
+        [
+          {
+            "node": "Build User Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build User Context": {
+      "main": [
+        [
+          {
+            "node": "Has Work Orders?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Work Orders?": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate SQL (Groq 70b)": {
+      "main": [
+        [
+          {
+            "node": "Validate & Secure SQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Secure SQL": {
+      "main": [
+        [
+          {
+            "node": "Run SQL on PostgreSQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run SQL on PostgreSQL": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Answer (Groq 8b)": {
+      "main": [
+        [
+          {
+            "node": "Build Final Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Final Response": {
+      "main": [
+        []
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Generate SQL (Groq 70b)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Format Answer (Groq 8b)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Extract Inputs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "809924ef-58f6-4490-a203-3f1c1ed4db89",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "75b78718caf3742af87335f5186d052fe86e0c2bd09be1ad19271afb6c7a45b3"
+  },
+  "id": "R7ucBDupBOUNxc5R",
+  "tags": []
+}

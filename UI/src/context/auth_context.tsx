@@ -22,6 +22,12 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 // 4. Create the Provider
+/**
+ * *
+ *  * Auth Provider functionality.
+ *  * @param {{ children: ReactNode }} { children } - The { children } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
 
@@ -64,6 +70,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 };
 
 // 5. Create the Hook
+/**
+ * *
+ *  * Use Auth functionality.
+ *  * @returns {any} The computed result.
+ */
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {

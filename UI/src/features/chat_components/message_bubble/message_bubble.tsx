@@ -12,6 +12,8 @@ import { CitationInline } from '../citation_inline/citation_inline';
 import { FeedbackModal } from '../feedback_modal/feedback_modal';
 import { ClarificationChips } from '../clarification_chips/clarification_chips';
 import { DiagramViewer } from '../../../components/DiagramViewer';
+import { ComparisonPanel } from '../comparison_panel/comparison_panel';
+import { ProcedureViewer, ProcedureStep } from '../procedure_viewer/procedure_viewer';
 import styles from './message_bubble.module.css'; 
 
 import { 
@@ -24,6 +26,12 @@ interface MessageBubbleProps {
   message: Message;
 }
 
+/**
+ * *
+ *  * Message Bubble functionality.
+ *  * @param {any} { message } - The { message } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   const is_user = message.role === 'user';
   const { speak, cancel, is_speaking, activeMessageId } = use_voice();
@@ -48,8 +56,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   const handlePositive = () => { submit_feedback(message.id, 'positive'); };
   const handleNegative = () => { setShowFeedbackModal(true); };
   
-  const is_low_confidence = message.confidence_score !== undefined && message.confidence_score < 0.7;
-
   const handleBookmark = () => {
     if (message.bookmarked) unbookmark_message(message);
     else bookmark_message(message);
@@ -82,13 +88,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
         is_user ? styles.userBubble : styles.aiBubble
       )}>
         
-        {!is_user && is_low_confidence && (
+        {!is_user && message.confidence_score !== undefined && (
           <div className={clsx(
-            styles.warning,
-            "bg-amber-50 dark:bg-amber-900/30 border-amber-200 dark:border-amber-700 text-amber-700 dark:text-amber-400"
+            styles.confidenceBadge,
+            message.confidence_score >= 0.8 ? styles.confidenceHigh :
+            message.confidence_score >= 0.6 ? styles.confidenceMedium :
+            styles.confidenceLow,
+            "mb-2"
           )}>
-            <AlertTriangle size={14} />
-            <span>Low confidence response. Please verify with sources.</span>
+            {message.confidence_score < 0.6 && <AlertTriangle size={12} />}
+            <span>{Math.round(message.confidence_score * 100)}% Confidence</span>
+            {message.confidence_reason && (
+              <span className={styles.reasoning}>— {message.confidence_reason}</span>
+            )}
           </div>
         )}
 
@@ -109,6 +121,21 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
                 table: ({node, ...props}) => <div className="overflow-x-auto my-4 border border-gray-200 dark:border-gray-700 rounded-lg"><table className="min-w-full divide-y divide-gray-300 dark:divide-gray-700" {...props} /></div>,
                 th: ({node, ...props}) => <th className="px-3 py-2 bg-gray-50 dark:bg-gray-900 text-left text-xs font-semibold uppercase tracking-wider text-gray-700 dark:text-gray-300" {...props} />,
                 td: ({node, ...props}) => <td className="px-3 py-2 text-sm border-t border-gray-100 dark:border-gray-700 whitespace-nowrap text-gray-600 dark:text-gray-400" {...props} />,
+                ol: ({node, children, ...props}) => {
+                  if (!is_user) {
+                    return <ProcedureViewer citations={message.citations}>{children}</ProcedureViewer>;
+                  }
+                  return <ol className="list-decimal pl-5 my-3" {...props}>{children}</ol>;
+                },
+                ul: ({node, children, ...props}) => {
+                  return <ul className="list-disc pl-5 my-3" {...props}>{children}</ul>;
+                },
+                li: ({node, children, ...props}) => {
+                  if (!is_user) {
+                    return <ProcedureStep {...props}>{children}</ProcedureStep>;
+                  }
+                  return <li className="mb-1" {...props}>{children}</li>;
+                },
                 a: ({ href, children, ...props }) => {
                   if (href?.startsWith('citation:')) {
                     const id = href.split(':')[1];
@@ -160,6 +187,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
             <span>{message.visual.clarification_question}</span>
           </div>
         )}
+
+        {/* Equipment Comparison Panel */}
+        {!is_user && message.comparison && (
+          <ComparisonPanel comparison={message.comparison} />
+        )}
+
 
         {/* FOOTER ACTIONS */}
         {!is_user && (
@@ -246,7 +279,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
                   >
                     <div className={styles.sourceTitle}>
                       <span className={clsx(styles.docName, "text-blue-600 dark:text-blue-400 font-medium")}>
-                        {cit.doc_name}
+                        {cit.doc_name} {cit.section && <span className="opacity-60 font-normal">| {cit.section}</span>}
                       </span>
                       <span className={clsx(styles.pageTag, "bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 text-[10px]")}>
                         Page {cit.page_number}

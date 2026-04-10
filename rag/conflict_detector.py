@@ -112,6 +112,7 @@ def _extract_numbers(text: str) -> list[tuple[float, str, str]]:
 
 
 def _unit_family(unit: str) -> Optional[str]:
+    """Map a unit to its broader family (e.g., pressure, flow)."""
     u = unit.lower()
     for family, members in _UNIT_FAMILIES.items():
         if u in members:
@@ -120,11 +121,13 @@ def _unit_family(unit: str) -> Optional[str]:
 
 
 def _has_keywords(text: str, keywords: list[str]) -> bool:
+    """Return True if any keyword appears in text."""
     t = text.lower()
     return any(kw in t for kw in keywords)
 
 
 def _short_snippet(text: str, max_chars: int = 200) -> str:
+    """Return a truncated text snippet with ellipsis."""
     text = text.strip()
     return text[:max_chars] + ("…" if len(text) > max_chars else "")
 

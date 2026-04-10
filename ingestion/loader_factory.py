@@ -48,10 +48,12 @@ _SKIP_EXTENSIONS = {
 
 
 def _env_bool(name: str, default: str = "false") -> bool:
+    """Read a boolean env var with permissive string parsing."""
     return (os.getenv(name, default) or default).strip().lower() in ("1", "true", "yes", "y", "on")
 
 
 def _env_int(name: str, default: int) -> int:
+    """Read an integer env var with a safe fallback."""
     try:
         return int(os.getenv(name, str(default)))
     except Exception:

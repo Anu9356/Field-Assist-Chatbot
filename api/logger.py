@@ -26,6 +26,7 @@ class ExtraFieldFormatter(logging.Formatter):
     """
 
     def format(self, record: logging.LogRecord) -> str:
+        """Format log records and append extra fields as key=value pairs."""
         # Let the parent build the base message string
         base = super().format(record)
 
@@ -56,6 +57,7 @@ class JsonFormatter(logging.Formatter):
     """
 
     def format(self, record: logging.LogRecord) -> str:
+        """Render the log record as a JSON object string."""
         record.message = record.getMessage()
 
         payload = {
@@ -81,6 +83,7 @@ class RequestIdAdapter(logging.LoggerAdapter):
     """Injects request_id and any adapter-level extras into every log record."""
 
     def process(self, msg, kwargs):
+        """Attach request_id to every log record via extra fields."""
         extra = kwargs.get("extra", {})
         extra["request_id"] = self.extra.get("request_id", "-----")
         kwargs["extra"] = extra

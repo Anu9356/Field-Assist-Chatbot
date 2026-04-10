@@ -12,13 +12,20 @@ import { ChatHeader } from '../../features/chat_components/chat_header/chat_head
 import { ChatInputArea } from '../../features/chat_components/chat_input_area/chat_input_area';
 import { VoiceStatusBanners } from '../../features/voice_components/voice_status_banners/voice_status_banners';
 import { MicTestModal } from '../../features/voice_components/mic_test_modal/mic_test_modal'; 
-import { VoiceHelpModal } from '../../features/voice_components/voice_help_modal/voice_help_modal'; 
+import { VoiceHelpModal } from '../../features/voice_components/voice_help_modal/voice_help_modal';
 import { EndChatModal } from '../../features/chat_components/end_chat_modal/end_chat_modal';
+import { DiscrepancyModal } from '../../features/chat_components/discrepancy_modal/discrepancy_modal';
+import { ResolutionModal } from '../../features/chat_components/resolution_modal/resolution_modal';
 import { useAuth } from '../../context/auth_context';
 import { useNavigate } from 'react-router-dom';
 
 import styles from './technician_chat.module.css';
 
+/**
+ * *
+ *  * Technician Chat functionality.
+ *  * @returns {any} The computed result.
+ */
 export const TechnicianChat = () => {
   const { 
     sessions,
@@ -70,9 +77,13 @@ export const TechnicianChat = () => {
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [showMicTest, setShowMicTest] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [isDiscrepancyOpen, setIsDiscrepancyOpen] = useState(false);
   const [inlineQuery, setInlineQuery] = useState('');
   const [inlineSearched, setInlineSearched] = useState(false);
   
+  // Notification Modal State
+  const [selectedDiscrepancyId, setSelectedDiscrepancyId] = useState<string | null>(null);
+
   // Refs
   const countdownIntervalRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noSpeechTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -152,6 +163,19 @@ export const TechnicianChat = () => {
     setVoiceError(null); 
     reset_transcript(); 
     await send_message(temp);
+  };
+
+  const handleDiscrepancySuccess = (result: any) => {
+    // Inject the AI guidance as a system/AI message for the technician
+    if (result.guidance) {
+      // The send_message usually triggers a backend call. 
+      // For immediate UI feedback of the report, we can rely on the fact that 
+      // the discrepancy is stored. We might want to refresh history or manually 
+      // add a message. Since use_chat manages state, let's assume we want to 
+      // see the Guidance in the chat stream.
+      // For now, let's just trigger a refresh of the history or simple notification.
+      refresh_sessions(); 
+    }
   };
 
   // --- EFFECTS ---
@@ -283,6 +307,13 @@ export const TechnicianChat = () => {
       <MicTestModal isOpen={showMicTest} onClose={() => setShowMicTest(false)} />
       <VoiceHelpModal isOpen={showHelp} onClose={() => setShowHelp(false)} />
       <EndChatModal isOpen={isEndChatOpen} onClose={() => setIsEndChatOpen(false)} userId={resolvedUserId} sessionId={current_session_id} onSaved={refresh_sessions} />
+      <DiscrepancyModal 
+        isOpen={isDiscrepancyOpen} 
+        onClose={() => setIsDiscrepancyOpen(false)} 
+        sessionId={current_session_id || ''} 
+        workOrderId="WO-12345" // TODO: Get actual work order ID from context if available
+        onSuccess={handleDiscrepancySuccess}
+      />
 
       <div className={styles.contentPanel}>
         
@@ -305,6 +336,7 @@ export const TechnicianChat = () => {
           onOpenMicTest={() => setShowMicTest(true)}
           onEndChat={() => setIsEndChatOpen(true)}
           onLogout={() => { logout(); navigate('/login'); }}
+          onNotificationClick={(id) => setSelectedDiscrepancyId(id)}
         />
 
         {isReadOnly && (
@@ -382,9 +414,17 @@ export const TechnicianChat = () => {
           voiceError={voiceError}
           onClearError={() => setVoiceError(null)}
           readOnly={isReadOnly}
+          onReportMismatch={() => setIsDiscrepancyOpen(true)}
         />
       </div>
       <SourceViewer />
+
+      {selectedDiscrepancyId && (
+        <ResolutionModal 
+          discrepancyId={selectedDiscrepancyId}
+          onClose={() => setSelectedDiscrepancyId(null)}
+        />
+      )}
     </div>
   );
 };

@@ -7,6 +7,7 @@ logger = get_logger("metadata.work_orders")
 
 
 def upsert_work_orders(work_orders: List[Dict[str, Any]]):
+    """Insert or update work orders in the database."""
 
     if not work_orders:
         logger.warning("No work orders to insert")

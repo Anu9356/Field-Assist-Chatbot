@@ -19,6 +19,15 @@ class VisualEntityResult:
     clarification_question: Optional[str] = None
 
 
+@dataclass
+class ComparisonEntityResult:
+    """Entities for comparison queries."""
+    equipment_ids: List[str] = field(default_factory=list)
+    needs_clarification: bool = False
+    clarification_question: Optional[str] = None
+
+
+
 # High-level intents used to tune retrieval + answer building
 INTENT_FACT = "FACT"
 INTENT_COUNT_TOTAL = "COUNT_TOTAL"
@@ -33,6 +42,9 @@ INTENT_CLASSIFICATION_APPROVAL = "CLASSIFICATION_APPROVAL"
 INTENT_MAINTENANCE_STATUS = "MAINTENANCE_STATUS"
 # ST-4.1.1 – Visual content / diagram / schematic queries
 INTENT_VISUAL = "VISUAL"
+INTENT_PROCEDURE = "PROCEDURE"
+INTENT_COMPARISON = "COMPARISON"
+
 
 # ──────────────────────────────────────────────────────────────
 # ST-4.1.1  Visual-intent keyword patterns
@@ -122,6 +134,32 @@ def extract_visual_entities(query: str) -> VisualEntityResult:
         clarification_question=clarification_question,
     )
 
+def extract_comparison_entities(query: str) -> ComparisonEntityResult:
+    """
+    Extracts two equipment IDs for a comparison query. Prompts for clarification if < 2 are found.
+    """
+    q = (query or "").strip()
+    equipment_ids = list(dict.fromkeys(
+        m.upper() for m in _EQUIPMENT_ID_RE.findall(q)
+    ))
+    
+    needs_clarification = False
+    clarification_question = None
+    if len(equipment_ids) < 2:
+        needs_clarification = True
+        if len(equipment_ids) == 1:
+            clarification_question = f"You mentioned {equipment_ids[0]}. What other equipment model would you like to compare it with?"
+        else:
+            clarification_question = "Which two equipment models would you like to compare? (e.g. AC-5000X vs P-147)"
+            
+    return ComparisonEntityResult(
+        equipment_ids=equipment_ids[:2],
+        needs_clarification=needs_clarification,
+        clarification_question=clarification_question
+    )
+
+
+
 
 def detect_intent(query: str) -> IntentResult:
     """
@@ -145,6 +183,11 @@ def detect_intent(query: str) -> IntentResult:
     # 1. Visual / diagram (NEW – ST-4.1.1)
     if _VISUAL_INTENT_RE.search(query):  # use original case for regex
         return IntentResult(INTENT_VISUAL, "visual/diagram/schematic keywords")
+
+    # 1b. Comparison
+    if re.search(r"\b(compare|vs|versus|differences? between|compatible with|compatibility|same as)\b", q):
+        return IntentResult(INTENT_COMPARISON, "comparison phrasing detected")
+
 
     # 2. Count / totals
     if any(k in q for k in ("how many", "total", "number of", "count", "installed in total", "in total")):
@@ -208,6 +251,17 @@ def detect_intent(query: str) -> IntentResult:
         r"\b(classification|internal use|approved by|prepared by|revision date|"
         r"document class|document type|version)\b", q):
         return IntentResult(INTENT_CLASSIFICATION_APPROVAL, "classification/approval keywords")
+    
+    procedure_keywords = [
+        "procedure", "steps", "how to", "process", "instructions",
+        "sequence", "checklist", "start up", "shut down", "loto",
+        "lock out", "tag out", "install", "commission", "replace",
+        "remove", "disassemble", "assemble", "troubleshoot", "calibrate",
+    ]
+
+    if any(kw in q for kw in procedure_keywords):
+        return IntentResult(intent=INTENT_PROCEDURE, reason="Procedure/steps keyword matched")
+    
 
     # 11. Default
     return IntentResult(INTENT_FACT, "default factual")

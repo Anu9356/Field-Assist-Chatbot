@@ -5,6 +5,7 @@ from metadata.diagram_store import init_diagram_index
 logger = get_logger("metadata.schema")
 
 def init_metadata_table():
+    """Create or migrate chunk_metadata table and indexes."""
     ddl_create = """
     CREATE TABLE IF NOT EXISTS chunk_metadata (
         content_hash TEXT PRIMARY KEY,
@@ -33,6 +34,7 @@ def init_metadata_table():
 
 
 def init_event_tables():
+    """Create ingestion_events and dead-letter tables."""
     ddl_events = """
     CREATE TABLE IF NOT EXISTS ingestion_events (
         event_id TEXT PRIMARY KEY, bucket TEXT, object_key TEXT, etag TEXT,
@@ -54,6 +56,7 @@ def init_event_tables():
 
 
 def init_extended_schema():
+    """Create extended document/chat schema tables and indexes."""
     ddl_documents = """
     CREATE TABLE IF NOT EXISTS documents (
         document_id TEXT PRIMARY KEY, document_name TEXT, bucket TEXT, object_key TEXT,
@@ -183,6 +186,7 @@ NOTE: named equipment_assets (not equipment) to avoid clashing
 """
 
 def init_field_assist_schema():
+    """Create all Field Assist tables in FK-safe order (idempotent)."""
     ddl_locations = """
     CREATE TABLE IF NOT EXISTS locations (
         location_id  TEXT PRIMARY KEY,
@@ -388,6 +392,7 @@ def init_field_assist_schema():
     logger.info("field_assist tables ensured")
 
 def init_historical_jobs_table():
+    """Create historical_jobs table and supporting indexes."""
     ddl_jobs = """
     CREATE TABLE IF NOT EXISTS historical_jobs (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -429,3 +434,84 @@ def init_historical_jobs_table():
             cur.execute(ddl_indexes)
 
     logger.info("historical_jobs table ensured")
+
+def init_parts_schema():
+    """Add parts-related columns and indexes to inventory."""
+    ddl_alter_inventory = """
+    ALTER TABLE inventory ADD COLUMN IF NOT EXISTS part_number                TEXT UNIQUE;
+    ALTER TABLE inventory ADD COLUMN IF NOT EXISTS description                TEXT;
+    ALTER TABLE inventory ADD COLUMN IF NOT EXISTS specifications             JSONB;
+    ALTER TABLE inventory ADD COLUMN IF NOT EXISTS warehouse_address          TEXT;
+    ALTER TABLE inventory ADD COLUMN IF NOT EXISTS compatible_equipment_ids   TEXT[];
+    """
+
+    ddl_indexes = """
+    CREATE INDEX IF NOT EXISTS idx_inventory_part_number
+        ON inventory(part_number);
+    CREATE INDEX IF NOT EXISTS idx_inventory_desc_fts
+        ON inventory USING GIN (to_tsvector('english', description));
+    """
+
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl_alter_inventory)
+            cur.execute(ddl_indexes)
+        conn.commit()
+    logger.info("inventory parts columns ensured")
+
+def init_discrepancy_table():
+    """Create field_discrepancies table and indexes."""
+    ddl_discrepancy = """
+    CREATE TABLE IF NOT EXISTS field_discrepancies (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        session_id UUID REFERENCES chat_sessions(id) ON DELETE SET NULL,
+        work_order_id TEXT,
+        technician_id INT REFERENCES users(id) ON DELETE SET NULL,
+        description TEXT NOT NULL,
+        reality_details TEXT,
+        plan_details TEXT,
+        status TEXT DEFAULT 'Open' CHECK (status IN ('Open', 'Escalated', 'Resolved')),
+        priority TEXT DEFAULT 'Normal' CHECK (priority IN ('Low', 'Normal', 'High', 'Critical')),
+        resolution_guidance TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    ALTER TABLE field_discrepancies DROP CONSTRAINT IF EXISTS field_discrepancies_work_order_id_fkey;
+    """
+    ddl_indexes = """
+    CREATE INDEX IF NOT EXISTS idx_field_discrepancies_session ON field_discrepancies(session_id);
+    CREATE INDEX IF NOT EXISTS idx_field_discrepancies_work_order ON field_discrepancies(work_order_id);
+    CREATE INDEX IF NOT EXISTS idx_field_discrepancies_status ON field_discrepancies(status);
+    """
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl_discrepancy)
+            cur.execute(ddl_indexes)
+        conn.commit()
+    logger.info("field_discrepancies table ensured")
+
+def init_notifications_table():
+    """Create notifications table and indexes."""
+    ddl_notifications = """
+    CREATE TABLE IF NOT EXISTS notifications (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        recipient_id INT REFERENCES users(id) ON DELETE CASCADE,
+        recipient_role TEXT,
+        message TEXT NOT NULL,
+        discrepancy_id UUID REFERENCES field_discrepancies(id) ON DELETE CASCADE,
+        is_read BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    """
+    ddl_indexes = """
+    CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_id);
+    CREATE INDEX IF NOT EXISTS idx_notifications_role ON notifications(recipient_role);
+    CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications(is_read);
+    """
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl_notifications)
+            cur.execute(ddl_indexes)
+        conn.commit()
+    logger.info("notifications table ensured")

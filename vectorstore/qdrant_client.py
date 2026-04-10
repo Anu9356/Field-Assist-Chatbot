@@ -34,10 +34,12 @@ _QDRANT_NAMESPACE = uuid.UUID("12345678-1234-5678-1234-567812345678")
 
 
 def _id_from_content_hash(content_hash: str) -> str:
+    """Derive a stable UUID for a content hash."""
     return str(uuid.uuid5(_QDRANT_NAMESPACE, content_hash))
 
 
 def ensure_collection() -> None:
+    """Ensure the Qdrant collection exists and tune optimizers if supported."""
     collections = client.get_collections().collections
     existing = {c.name for c in collections}
 
@@ -81,6 +83,7 @@ def ensure_collection() -> None:
 
 
 def store_vectors(chunks: List[Dict[str, Any]]) -> None:
+    """Upsert embedded chunks into Qdrant."""
     if not chunks:
         return
 
@@ -106,6 +109,7 @@ def store_vectors(chunks: List[Dict[str, Any]]) -> None:
 
 
 def delete_vectors(content_hashes: List[str]) -> None:
+    """Delete vectors by content hashes."""
     if not content_hashes:
         return
 
@@ -118,6 +122,7 @@ def delete_vectors(content_hashes: List[str]) -> None:
 
 
 def delete_vectors_by_hashes_filter(content_hashes: List[str]) -> None:
+    """Delete vectors using a payload filter on content_hash."""
     if not content_hashes:
         return
 
@@ -133,6 +138,7 @@ def delete_vectors_by_hashes_filter(content_hashes: List[str]) -> None:
 
 
 def delete_vectors_robust(content_hashes: List[str]) -> None:
+    """Attempt vector deletion using multiple strategies."""
     if not content_hashes:
         return
 
@@ -178,6 +184,7 @@ def sample_point_for_document(
     document_id: str,
     with_vectors: bool = False
 ) -> Optional[Dict[str, Any]]:
+    """Return one sample point for a document id."""
     if not document_id:
         return None
 

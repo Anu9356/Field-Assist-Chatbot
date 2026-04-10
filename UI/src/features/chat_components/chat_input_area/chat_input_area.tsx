@@ -18,12 +18,30 @@ interface ChatInputAreaProps {
   voiceError: string | null;
   onClearError: () => void;
   readOnly?: boolean;
+  onReportMismatch: () => void;
 }
 
+/**
+ * *
+ *  * Chat Input Area functionality.
+ *  * @param {any} {
+ *   input, setInput, isThinking, isListening, isContinuousMode,
+ *   autoSendEnabled, onToggleAutoSend, onMicClick, onSubmit,
+ *   countdown, onCancelCountdown, voiceError, onClearError, readOnly,
+ *   onReportMismatch
+ * } - The {
+ *   input, setInput, isThinking, isListening, isContinuousMode,
+ *   autoSendEnabled, onToggleAutoSend, onMicClick, onSubmit,
+ *   countdown, onCancelCountdown, voiceError, onClearError, readOnly,
+ *   onReportMismatch
+ * } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
   input, setInput, isThinking, isListening, isContinuousMode,
   autoSendEnabled, onToggleAutoSend, onMicClick, onSubmit,
-  countdown, onCancelCountdown, voiceError, onClearError, readOnly
+  countdown, onCancelCountdown, voiceError, onClearError, readOnly,
+  onReportMismatch
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -79,6 +97,18 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
            </button>
            <button type="button" onClick={onMicClick} disabled={readOnly} className={clsx("p-3 rounded-full shadow-lg transition-all flex items-center justify-center", isListening ? "bg-red-500 animate-pulse scale-110" : "bg-blue-600 hover:bg-blue-700", readOnly && "opacity-50 cursor-not-allowed")}>
              {isListening ? <MicOff className="w-5 h-5 text-white" /> : <Mic className="w-5 h-5 text-white" />}
+           </button>
+           <button 
+             type="button" 
+             onClick={onReportMismatch} 
+             disabled={readOnly}
+             title="Report Field Mismatch"
+             className={clsx(
+               "p-3 rounded-full shadow-lg transition-all flex items-center justify-center bg-amber-500 hover:bg-amber-600",
+               readOnly && "opacity-50 cursor-not-allowed"
+             )}
+           >
+             <AlertCircle className="w-5 h-5 text-white" />
            </button>
         </div>
 

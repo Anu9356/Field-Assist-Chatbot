@@ -48,6 +48,7 @@ def _render_pdf_page_to_png(pdf_path: str, page_number: int, dpi: int = 200) -> 
 
 
 def _ocr_pdf_page(pdf_path: str, page_number: int, dpi: int = 200) -> str:
+    """OCR a single PDF page by rendering to PNG then running OCR."""
     png_path = _render_pdf_page_to_png(pdf_path, page_number, dpi)
     if not png_path:
         return ""
@@ -63,6 +64,7 @@ def _ocr_pdf_page(pdf_path: str, page_number: int, dpi: int = 200) -> str:
 
 
 def _normalize_cell(x: Any) -> str:
+    """Normalize table cell text for consistent table rendering."""
     if x is None:
         return ""
     s = str(x)

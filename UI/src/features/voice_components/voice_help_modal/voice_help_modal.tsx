@@ -8,6 +8,12 @@ interface VoiceHelpModalProps {
   onClose: () => void;
 }
 
+/**
+ * *
+ *  * Voice Help Modal functionality.
+ *  * @param {any} { isOpen, onClose } - The { isOpen, onClose } parameter.
+ *  * @returns {any} The computed result.
+ */
 export const VoiceHelpModal: React.FC<VoiceHelpModalProps> = ({ isOpen, onClose }) => {
   if (!isOpen) return null;
 

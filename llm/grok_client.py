@@ -36,6 +36,7 @@ def _backoff_seconds(attempt: int, body: str = "") -> float:
 
 
 def _safe_preview(text: str, n: int = 800) -> str:
+    """Return a safe preview slice of text for logging."""
     return (text or "")[:n]
 
 
@@ -45,6 +46,7 @@ def ask_grok(
     max_tokens: int = 512,
     response_format: Optional[Dict[str, Any]] = None,
 ) -> str:
+    """Call Groq chat completions with retries and return the assistant content."""
     api_key = os.getenv("GROK_API_KEY") or GROK_API_KEY
     if not api_key:
         raise RuntimeError("GROK_API_KEY is missing. Provide it via container environment variables.")
@@ -156,6 +158,7 @@ def ask_grok(
 
 
 def ask_grok_json(prompt: str, temperature: float = 0.0, max_tokens: int = 300) -> Dict[str, Any]:
+    """Call Groq with JSON response format and parse the returned object."""
     raw = ask_grok(
         prompt=prompt,
         temperature=temperature,

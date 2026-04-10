@@ -17,6 +17,7 @@ def search_job_history(
     limit: int = 5,
     offset: int = 0,
 ) -> Dict:
+    """Search job history embeddings with optional filters and recency boost."""
 
     #  Embed query
     query_vector = embed_texts([query])[0]

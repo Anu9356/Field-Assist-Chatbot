@@ -9,6 +9,7 @@ logger = get_logger("ingestion.metadata_enricher")
 
 
 def compute_content_hash(text: str) -> str:
+    """Compute a SHA-256 hash for chunk content with empty-text guard."""
     if not text or not text.strip():
         logger.warning("Empty text passed to hash function; returning zero hash")
         return "0" * 64
@@ -29,6 +30,7 @@ def enrich(
     source_type: str = "unknown",
     ingestion_timestamp: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
+    """Attach metadata and content hashes to a list of text chunks."""
     if not chunks:
         logger.warning("Enrich called with empty chunks list")
         return chunks
