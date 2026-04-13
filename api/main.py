@@ -345,9 +345,33 @@ def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
         )
 
 
-def _summary(text: str, max_len: int = 160) -> str:
+def _maybe_json_safe(val: Any) -> Any:
+    if isinstance(val, (dict, list)):
+        return val
+    if isinstance(val, str):
+        try:
+            return json.loads(val)
+        except Exception:
+            return val
+    return val
+
+def _extract_text_for_summary(content: Any) -> str:
+    parsed = _maybe_json_safe(content)
+    if isinstance(parsed, dict):
+        if parsed.get("answer"):
+            return str(parsed["answer"])
+        db_resp = parsed.get("db_response")
+        if isinstance(db_resp, dict):
+            return db_resp.get("output") or db_resp.get("answer") or db_resp.get("message") or ""
+        elif isinstance(db_resp, str):
+            return db_resp
+        return parsed.get("content") or ""
+    return str(parsed or "")
+
+def _summary(text: Any, max_len: int = 160) -> str:
     """Create a short single-line summary for previews."""
-    txt = (text or "").strip().replace("\n", " ")
+    extracted = _extract_text_for_summary(text)
+    txt = (extracted or "").strip().replace("\n", " ")
     if len(txt) <= max_len:
         return txt
     return txt[: max_len - 1].rstrip() + "…"
@@ -488,7 +512,7 @@ def search_chat_history(
             "session_id": r.get("session_id"),
             "session_title": r.get("session_title"),
             "role": r.get("role"),
-            "content": r.get("content"),
+            "content": _maybe_json_safe(r.get("content")),
             "created_at": r.get("created_at"),
             "summary": _summary(r.get("content") or ""),
             "deep_link": _deep_link(r.get("session_id"), r.get("message_id")),
@@ -530,6 +554,7 @@ def create_bookmark_for_message(
         "session_id": session_id,
         "message_id": message_id,
         "summary": _summary(msg.get("content") or ""),
+        "full_content": _maybe_json_safe(msg.get("content") or ""),
         "deep_link": _deep_link(session_id, message_id),
         "created_at": result.get("created_at"),
     }
@@ -558,6 +583,7 @@ def get_bookmarks(
             "message_created_at": r.get("message_created_at"),
             "bookmarked_at": r.get("bookmarked_at"),
             "summary": _summary(r.get("content") or ""),
+            "full_content": _maybe_json_safe(r.get("content") or ""),
             "deep_link": _deep_link(r.get("session_id"), r.get("message_id")),
         }
         for r in rows
