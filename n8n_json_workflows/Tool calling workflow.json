@@ -276,8 +276,8 @@
       "ai_languageModel": [
         [
           {
-            "node": "Respond to Webhook",
-            "type": "main",
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
             "index": 0
           }
         ]
