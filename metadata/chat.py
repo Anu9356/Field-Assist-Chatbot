@@ -94,7 +94,7 @@ def list_guest_sessions(guest_id: str):
             cur.execute(q, (guest_id,))
             return cur.fetchall() or []
 
-def attach_guest_sessions_to_user(guest_id: str, user_id: str):
+def attach_guest_sessions_to_user(guest_id: str, user_id: int):
     """Attach guest sessions to a user after signup/login."""
 
     q = """
@@ -112,7 +112,7 @@ def attach_guest_sessions_to_user(guest_id: str, user_id: str):
 def _session_owner_clause(user_id=None, guest_id=None, table_alias="s"):
     """Build ownership filter SQL for user or guest sessions."""
     if user_id is not None:
-        return f"{table_alias}.user_id::text = %s", [str(user_id)]
+        return f"{table_alias}.user_id::text = %s", [int(user_id)]
     return f"{table_alias}.guest_id = %s", [guest_id]
 
 
