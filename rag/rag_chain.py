@@ -1330,7 +1330,7 @@ def rag_answer_with_memory(query: str, session_id: str, user_id: Optional[str] =
 
         # Build full structured result — same shape as RAG pipeline
         n8n_result = {
-            "answer":           n8n_answer or "No response from field assist.",
+            "answer":           None,
             "confidence_score": 1.0,
             "confidence_label": "HIGH",
             "confidence_reason": "Response from field assist database.",
