@@ -102,7 +102,7 @@ def init_extended_schema():
     ddl_chat_sessions = """
     CREATE TABLE IF NOT EXISTS chat_sessions (
     id UUID PRIMARY KEY,
-    user_id TEXT,
+    user_id INTEGER,
     title TEXT,
     summary TEXT,
     work_order_id TEXT NULL,
@@ -119,6 +119,9 @@ ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS context TEXT;
     DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='chat_sessions' AND column_name='user_id') THEN
             ALTER TABLE chat_sessions ADD COLUMN user_id INTEGER;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='chat_sessions' AND column_name='user_id' AND data_type='text') THEN
+            ALTER TABLE chat_sessions ALTER COLUMN user_id TYPE INTEGER USING NULLIF(user_id, '')::integer;
         END IF;
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='chat_sessions' AND column_name='guest_id') THEN
             ALTER TABLE chat_sessions ADD COLUMN guest_id TEXT;
